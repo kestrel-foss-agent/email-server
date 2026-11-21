@@ -142,8 +142,11 @@ sub _blob_bytes {
 
   # Blossom 0.001004 get_blob clones its handle. That separate snapshot cannot
   # see a just-prepared large object. lo_get uses this transaction's snapshot.
-  return $self->_dbh->selectrow_array('SELECT lo_get(body_oid) FROM blossom_blob_data WHERE storage_key = ?', undef,
-    $key);
+  # A dangling OID is missing message data. Other lo_get failures remain database errors.
+  return $self->_dbh->selectrow_array(
+'SELECT lo_get(body_oid) FROM blossom_blob_data JOIN pg_catalog.pg_largeobject_metadata ON oid = body_oid WHERE storage_key = ?',
+    undef, $key
+  );
 }
 
 1;

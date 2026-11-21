@@ -48,6 +48,13 @@ It commits before returning a claim. Concurrent processes use separate Store
 connections and SQLite immediate transactions, so the same live attempt cannot
 be issued to two claimers. No transaction or writer lock spans network I/O.
 
+If the saved content is missing or fails an integrity check, or the envelope
+cannot supply the selected recipient, the Store marks that delivery `failed`
+and continues to the next due item. Its status includes
+`error = stored_item_unreadable` and a null `last_outcome`. No SMTP handoff
+occurred for this failure. Prior attempts and their uncertainty count remain
+available. A database read or commit error aborts the current transaction.
+
 A transport adapter can report one of four explicit classifications:
 
 - `confirmed` becomes `delivered`: requires conclusive acceptance evidence from

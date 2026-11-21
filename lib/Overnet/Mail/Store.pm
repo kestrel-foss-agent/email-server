@@ -249,10 +249,16 @@ sub deliveries {
   _queue_integer($args{submission_id}, 1, 999_999_999_999_999_999);
   return $self->_transaction(
     sub {
-      return $self->_dbh->selectall_arrayref(
+      my $rows = $self->_dbh->selectall_arrayref(
 'SELECT d.*, s.submission_id FROM deliveries d JOIN submissions s USING(message_id) JOIN messages m USING(message_id) WHERE m.mailbox_id = ? AND s.submission_id = ? ORDER BY d.position',
         {Slice => {}}, $args{mailbox_id}, $args{submission_id},
       );
+      for my $row (@{$rows}) {
+        if ($row->{state} eq 'failed' && !defined $row->{last_outcome}) {
+          $row->{error} = 'stored_item_unreadable';
+        }
+      }
+      return $rows;
     }
   );
 }
@@ -264,40 +270,52 @@ sub claim_delivery {
   my $duration = exists $args{lease_seconds} ? $args{lease_seconds} : 300;
   _queue_integer($duration, 1, 3_600);
   my $deadline = _deadline($args{now}, $duration);
-  return $self->_transaction(
-    sub {
-      my $dbh = $self->_dbh;
-      $dbh->do(
+
+  # Each damaged row commits independently before we look for dispatchable mail.
+  my $claim;
+  while (1) {
+    $claim = $self->_transaction(sub { return $self->_claim_next($args{mailbox_id}, $args{now}, $deadline) });
+    last if !$claim || $claim->{state} eq 'leased';
+  }
+  return $claim;
+}
+
+sub _claim_next {
+  my ($self, $mailbox, $now, $deadline) = @_;
+  my $dbh = $self->_dbh;
+  $dbh->do(
 q{UPDATE deliveries SET state = CASE WHEN attempt = 5 THEN 'exhausted' ELSE 'uncertain' END, lease_until = NULL, next_attempt_at = ?, uncertain_attempts = uncertain_attempts + 1, last_outcome = 'lease_expired' WHERE state = 'leased' AND lease_until <= ? AND message_id IN (SELECT message_id FROM messages WHERE mailbox_id = ?)},
-        undef, $args{now}, $args{now}, $args{mailbox_id},
-      );
-      my $row = $dbh->selectrow_hashref(
-q{SELECT d.*, s.submission_id FROM deliveries d JOIN submissions s USING(message_id) JOIN messages m USING(message_id) WHERE m.mailbox_id = ? AND d.state IN ('ready', 'deferred', 'uncertain') AND d.next_attempt_at <= ? ORDER BY d.next_attempt_at, d.delivery_id LIMIT 1},
-        undef, $args{mailbox_id}, $args{now},
-      );
-      return if !$row;
-      my $message_row =
-        $dbh->selectrow_hashref('SELECT * FROM messages WHERE message_id = ?', undef, $row->{message_id});
-      my $stored = $self->_record($message_row);
-      my $recipient =
-        $stored->{envelope}->recipients->[$row->{position}];
-      if (!defined $recipient) {
-        croak 'stored outbox integrity check failed';
-      }
-      $dbh->do(q{UPDATE deliveries SET state = 'leased', attempt = attempt + 1, lease_until = ? WHERE delivery_id = ?},
-        undef, $deadline, $row->{delivery_id});
-      return {
-        %{$row},
-        state          => 'leased',
-        attempt        => $row->{attempt} + 1,
-        lease_until    => $deadline,
-        message        => $stored->{message},
-        content_sha256 => $stored->{content_sha256},
-        sender         => $stored->{envelope}->sender,
-        recipient      => $recipient
-      };
-    }
+    undef, $now, $now, $mailbox,
   );
+  my $row = $dbh->selectrow_hashref(
+q{SELECT d.*, s.submission_id FROM deliveries d JOIN submissions s USING(message_id) JOIN messages m USING(message_id) WHERE m.mailbox_id = ? AND d.state IN ('ready', 'deferred', 'uncertain') AND d.next_attempt_at <= ? ORDER BY d.next_attempt_at, d.delivery_id LIMIT 1},
+    undef, $mailbox, $now,
+  );
+  return if !$row;
+  my $message_row = $dbh->selectrow_hashref('SELECT * FROM messages WHERE message_id = ?', undef, $row->{message_id});
+  my ($stored)    = $self->_read_record($message_row);
+  my $recipients  = $stored && $stored->{envelope} ? $stored->{envelope}->recipients : [];
+  my $position    = $row->{position};
+
+  if ($position !~ /\A(?:0|[1-9][0-9]*)\z/smx || $position >= @{$recipients}) {
+
+    # A failed row with no transport outcome identifies a local integrity failure.
+    $dbh->do(q{UPDATE deliveries SET state = 'failed', last_outcome = NULL, next_attempt_at = ? WHERE delivery_id = ?},
+      undef, $now, $row->{delivery_id});
+    return {state => 'failed'};
+  }
+  $dbh->do(q{UPDATE deliveries SET state = 'leased', attempt = attempt + 1, lease_until = ? WHERE delivery_id = ?},
+    undef, $deadline, $row->{delivery_id});
+  return {
+    %{$row},
+    state          => 'leased',
+    attempt        => $row->{attempt} + 1,
+    lease_until    => $deadline,
+    message        => $stored->{message},
+    content_sha256 => $stored->{content_sha256},
+    sender         => $stored->{envelope}->sender,
+    recipient      => $recipients->[$position]
+  };
 }
 
 sub finish_delivery {
@@ -452,32 +470,51 @@ sub load {
 }
 
 sub _record {
+  my ($self,   $row)   = @_;
+  my ($stored, $error) = $self->_read_record($row);
+  croak $error if $error;
+  return $stored;
+}
+
+# Confirmed data problems return an error alongside the empty result.
+# Database exceptions propagate so the caller rolls back on an operational failure.
+sub _read_record {
   my ($self, $row) = @_;
   my $recipients =
     $self->_dbh->selectcol_arrayref('SELECT address FROM recipients WHERE message_id = ? ORDER BY position',
     undef, $row->{message_id},);
   if ($row->{signature} ne _signature($row->{content_sha256}, $row->{sender}, $recipients)) {
-    croak 'stored envelope integrity check failed';
+    return (undef, 'stored envelope integrity check failed');
   }
   my $envelope;
   if (defined $row->{sender}) {
-    $envelope = Overnet::Mail::Envelope->new(sender => $row->{sender}, recipients => $recipients);
+    $envelope = eval { Overnet::Mail::Envelope->new(sender => $row->{sender}, recipients => $recipients) };
+    return (undef, 'stored envelope integrity check failed') if !$envelope;
   }
-  return {%{_receipt($row)}, message => $self->_content($row->{content_sha256}), envelope => $envelope};
+  my ($message, $error) = $self->_read_content($row->{content_sha256});
+  return (undef, $error) if $error;
+  return {%{_receipt($row)}, message => $message, envelope => $envelope};
 }
 
 sub _content {
+  my ($self,    $sha)   = @_;
+  my ($message, $error) = $self->_read_content($sha);
+  croak $error if $error;
+  return $message;
+}
+
+sub _read_content {
   my ($self, $sha) = @_;
   my $row = $self->_metadata_store->find_blob($sha);
-  croak 'stored content is missing' if !$row;
-  my $bytes = $self->_blob_bytes($row->{storage_key});
-  croak 'stored content is missing' if !defined $bytes;
+  return (undef, 'stored content is missing') if !$row;
+  my ($bytes, $error) = $self->_blob_bytes($row->{storage_key});
+  return (undef, $error // 'stored content is missing') if !defined $bytes;
   if ( $row->{storage_key} ne $sha
     || $row->{type} ne 'application/octet-stream'
     || $row->{size} !~ /\A[1-9][0-9]*\z/smx
     || length($bytes) != $row->{size}
     || sha256_hex($bytes) ne $sha) {
-    croak 'stored content integrity check failed';
+    return (undef, 'stored content integrity check failed');
   }
   return Overnet::Mail::RawMessage->new(raw_bytes => $bytes, max_bytes => $row->{size});
 }
@@ -493,7 +530,7 @@ sub _blob_bytes {
   return if !defined $bytes;
   my $type =
     $self->_dbh->selectrow_array('SELECT typeof(body) FROM blossom_blob_data WHERE storage_key = ?', undef, $key);
-  croak 'stored content integrity check failed' if $type ne 'blob';
+  return (undef, 'stored content integrity check failed') if $type ne 'blob';
   return $bytes;
 }
 
@@ -656,7 +693,8 @@ Takes C<mailbox_id> and C<submission_id>. Returns a fresh array reference of
 recipient state hashes in position order; absent or wrong-mailbox submissions
 return an empty array. Status includes C<delivery_id>, C<message_id>,
 C<submission_id>, C<position>, C<state>, C<attempt>, C<next_attempt_at>,
-C<lease_until>, C<uncertain_attempts> and C<last_outcome>. No addresses or message
+C<lease_until>, C<uncertain_attempts> and C<last_outcome>. A local integrity
+failure also sets C<error> to C<stored_item_unreadable>. No addresses or message
 bytes are included. This is a trusted diagnostic API, not authorization.
 
 =head2 claim_delivery
@@ -668,6 +706,11 @@ delivery ID. Returns nothing if none is available. A claim contains status field
 plus immutable C<message>, C<content_sha256>, C<sender> and just that C<recipient>;
 it never returns the entire private envelope. C<attempt> increments and is the
 fencing token for subsequent completion. Five claims are allowed per recipient.
+
+A verified problem with stored message bytes, envelope or recipient position
+marks the due delivery C<failed> with an undefined C<last_outcome>. The Store
+commits that failure without consuming an attempt, then checks the next due
+delivery. Database errors abort the current transaction and propagate to the caller.
 
 Expired leases record C<lease_expired>, increment C<uncertain_attempts>, and
 become immediately retryable or C<exhausted> at five attempts. Reclaiming does

@@ -85,6 +85,79 @@ q{CREATE TEMP TRIGGER fail_enqueue BEFORE INSERT ON deliveries WHEN NEW.position
   $store->disconnect;
 };
 
+subtest 'a damaged first message does not block a healthy SMTP delivery' => sub {
+  my $store   = new_store('unreadable');
+  my $item    = submission('healthy@example.test');
+  my $damaged = enqueue(
+    $store,
+    Overnet::Mail::Submission->new(
+      envelope => $item->envelope,
+      message  => Overnet::Mail::RawMessage->new(raw_bytes => "Subject: first\r\n\r\nfirst\r\n"),
+    )
+  );
+  my $claim = $store->claim_delivery(mailbox_id => 'box', now => 0, lease_seconds => 1);
+  $store->finish_delivery(
+    mailbox_id  => 'box',
+    delivery_id => $claim->{delivery_id},
+    attempt     => $claim->{attempt},
+    now         => 0,
+    outcome     => 'uncertain',
+    retry_after => 1
+  );
+  my $healthy = $store->enqueue_submission(mailbox_id => 'box', idempotency_key => 'second', item => $item);
+
+  # Defer the second row too, so the damaged retry is at the head by due time and ID.
+  $claim = $store->claim_delivery(mailbox_id => 'box', now => 0, lease_seconds => 1);
+  $store->finish_delivery(
+    mailbox_id  => 'box',
+    delivery_id => $claim->{delivery_id},
+    attempt     => $claim->{attempt},
+    now         => 0,
+    outcome     => 'transient',
+    retry_after => 1
+  );
+  $store->_dbh->do('UPDATE blossom_blob_data SET body = zeroblob(length(body)) WHERE storage_key = ?',
+    undef, $damaged->{content_sha256});
+
+  $store->_dbh->{Callbacks} = {commit => sub { die "commit interrupted\n" }};
+  like dies { $store->claim_delivery(mailbox_id => 'box', now => 1) }, qr/commit interrupted/,
+    'a failure to commit the local diagnosis aborts the claim';
+  $store->_dbh->{Callbacks} = {};
+  is rows($store)->[0]->{state}, 'uncertain', 'rollback preserves the previous outcome';
+
+  my ($result, $peer) = smtp_run($store, 1);
+  is [@{$result}{qw(delivery_id state)}], [$healthy->{delivery_ids}[0], 'delivered'], 'later mail delivered in one run';
+  is $peer->{received},                   $raw, 'only the healthy message reached the loopback peer';
+  my $path = $store->path;
+  $store->disconnect;
+  $store = Overnet::Mail::Store->new(path => $path);
+  my $failed = $store->deliveries(mailbox_id => 'box', submission_id => $damaged->{submission_id})->[0];
+  is [@{$failed}{qw(state error attempt uncertain_attempts last_outcome lease_until)}],
+    ['failed', 'stored_item_unreadable', 1, 1, undef, undef], 'local failure and previous uncertainty survive restart';
+  is $store->claim_delivery(mailbox_id => 'box', now => 1000), undef, 'neither terminal row is reissued';
+  $store->disconnect;
+};
+
+subtest 'a database read error leaves the first item eligible' => sub {
+  my $store   = new_store('read-error');
+  my $receipt = enqueue($store, submission('retry@example.test'));
+  $store->_dbh->{Callbacks} = {
+    selectrow_array => sub {
+      my ($dbh, $sql) = @_;
+      die "temporary read failure\n" if $sql =~ /SELECT body FROM blossom_blob_data/;
+      return;
+    },
+  };
+  like dies { $store->claim_delivery(mailbox_id => 'box', now => 0) }, qr/temporary read failure/,
+    'storage exception aborts the claim';
+  $store->_dbh->{Callbacks} = {};
+  my $row = rows($store)->[0];
+  is [@{$row}{qw(state attempt last_outcome)}], ['ready', 0, undef], 'transient failure leaves no terminal state';
+  my $claim = $store->claim_delivery(mailbox_id => 'box', now => 1);
+  is $claim->{delivery_id}, $receipt->{delivery_ids}[0], 'the original item is claimable after the database recovers';
+  $store->disconnect;
+};
+
 for my $failure (qw(commit lost_ack)) {
   subtest "claim $failure fails before any SMTP handoff" => sub {
     my $store = new_store("claim-$failure");

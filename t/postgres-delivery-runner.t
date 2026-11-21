@@ -65,6 +65,27 @@ my $transport_mock = mock 'Overnet::Mail::Transport::LoopbackSMTP' => override =
   }
 ];
 
+subtest 'a missing PostgreSQL large object does not block later mail' => sub {
+  my ($fixture, $store, $damaged) = fixture('missing_body');
+  my $item = Overnet::Mail::Submission->new(
+    message  => Overnet::Mail::RawMessage->new(raw_bytes => "Subject: second\r\n\r\nhealthy\r\n"),
+    envelope => Overnet::Mail::Envelope->new(sender => q{}, recipients => ['healthy@example.test']),
+  );
+  my $healthy = $store->enqueue_submission(mailbox_id => 'box', idempotency_key => 'second', item => $item);
+  $store->dbh->selectrow_array('SELECT lo_unlink(body_oid) FROM blossom_blob_data WHERE storage_key = ?',
+    undef, $damaged->{content_sha256});
+  is runner($store)->run_once(mailbox_id => 'box'),
+    result($healthy, 'recorded', outcome => 'confirmed', state => 'delivered'),
+    'the next intact recipient is handed off and settled';
+  is $sent, 1, 'only one handoff occurred';
+  $store->disconnect;
+  $store = open_store($fixture->{schema});
+  my $failed = row($store, $damaged);
+  is [@{$failed}{qw(state error attempt last_outcome)}], ['failed', 'stored_item_unreadable', 0, undef],
+    'missing bytes leave a durable local failure without a transport attempt';
+  $store->disconnect;
+};
+
 subtest 'impossible lease configuration fails before claiming PostgreSQL custody' => sub {
   my ($fixture, $store, $receipt) = fixture('impossible');
   my $commits = 0;

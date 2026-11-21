@@ -110,8 +110,10 @@ for my $damage ('DELETE FROM deliveries WHERE position = 1', 'UPDATE deliveries 
   if ($damage =~ /UPDATE/) {
     my $first = $store->claim_delivery(mailbox_id => 'box', now => 0);
     ok $first, 'first unaffected recipient can be claimed';
-    like dies { $store->claim_delivery(mailbox_id => 'box', now => 0) }, qr/outbox integrity/,
-      'out-of-range recipient cannot be dispatched';
+    is $store->claim_delivery(mailbox_id => 'box', now => 0), undef, 'out-of-range recipient cannot be dispatched';
+    my $damaged = $store->deliveries(mailbox_id => 'box', submission_id => 1)->[1];
+    is [@{$damaged}{qw(state attempt error)}], ['failed', 0, 'stored_item_unreadable'],
+      'the damaged position has a terminal local failure';
   }
   $store->disconnect;
 }
