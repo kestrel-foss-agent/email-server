@@ -12,6 +12,21 @@ Run the lab on a Linux Docker host from the repository root.
 bash scripts/auth-imap-lab.sh
 ```
 
+To run the inbound retry lab and the Thunderbird login lab together through
+Burner, use the top-level Overnet workspace with both repositories in `repos/`.
+
+```sh
+OVERNET_MAIL_ROOT="$PWD/repos/email-server" OVERNET_BURNER_LIFECYCLE_TIMEOUT=4800 \
+  plx repos/overnet-burner/bin/overnet-burner run --runner rex-local-provider \
+  --scenario repos/email-server/lab/auth-imap/burner.yml
+```
+
+The provider runs both scripts in order and fails if either exits unsuccessfully.
+The timeout allows for cold Docker builds. In the run directory Burner prints,
+inspect `report.json` for run status and the health command's stdout under
+`logs/provider/` for each mail assertion. This scenario measures functional
+correctness and launches zero load workers.
+
 The image builds against the pinned Overnet Perl core and its upstream Nostr
 dependency pin. Tests run with a private loopback interface and no host mounts.
 Both Thunderbird profiles, their private keys, and the two lab certificate

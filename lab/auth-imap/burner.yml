@@ -1,0 +1,21 @@
+# The local provider runs the two self-cleaning mail labs once in its health step.
+run:
+  name: mail-recovery-and-thunderbird
+  duration: 1
+  seed: 1
+
+topology:
+  relays:
+    count: 1
+    provider: external-command
+    command:
+      start: 'test -x "${OVERNET_MAIL_ROOT:?set OVERNET_MAIL_ROOT}/scripts/inbound-mta-lab.sh" && test -x "$OVERNET_MAIL_ROOT/scripts/auth-imap-lab.sh" && docker info >/dev/null'
+      health: 'bash "$OVERNET_MAIL_ROOT/scripts/inbound-mta-lab.sh" check && exec bash "$OVERNET_MAIL_ROOT/scripts/auth-imap-lab.sh"'
+      stop: 'true'
+  publishers:
+    count: 0
+  subscribers:
+    count: 0
+
+workload:
+  publish_rate_per_second: 0
