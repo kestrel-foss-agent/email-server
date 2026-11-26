@@ -61,8 +61,9 @@ content. It is independent of sender archives/private envelopes. The
 [read-only Dovecot integration](../lab/readonly-imap/README.md) adapts to this
 same authority; no second independent mailbox state is introduced.
 [Recipient routing](recipient-routing.md) and [stable IMAP identifiers](imap-identifiers.md)
-now have bounded Store implementations and tests. Authentication, writable IMAP
-semantics, production ingress and broad ordinary-client interoperability remain
-unimplemented or unverified boundaries. The [inbound lab](../lab/inbound-mta/real-postfix.md)
+now have bounded Store implementations and tests. The [private login lab](../lab/auth-imap/README.md)
+binds an approved Overnet identity to one read-only mailbox and checks it with
+Thunderbird. Production authentication, writable IMAP, public ingress and other
+mail clients remain open. The [inbound lab](../lab/inbound-mta/real-postfix.md)
 reads the same delivery through Dovecot before and after a Postfix retry, using
 both SQLite and PostgreSQL.

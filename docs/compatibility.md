@@ -1,8 +1,10 @@
 # Required compatibility acceptance matrix
 
-All scenarios below are **not implemented** in the foundation. No test currently
-claims email interoperability. Add executable integration tests with the actual
-MTA/mailbox adapters before marking any row verified.
+The [private login lab](../lab/auth-imap/README.md) exercises inbound Postfix
+delivery, Overnet sign-in, read-only IMAP and attachment retrieval in stock
+Thunderbird for two SQLite mailboxes. The [retry lab](../lab/inbound-mta/real-postfix.md)
+covers attachment recovery with SQLite and PostgreSQL. The full Internet paths
+in the matrix still require deployment and broader interoperability tests.
 
 | Path | Required checks |
 | --- | --- |

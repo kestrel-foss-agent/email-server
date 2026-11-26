@@ -5,8 +5,8 @@ A Perl email application built around ordinary Internet email compatibility.
 **Status: development, no running mail service.** The CI foundation is followed
 by immutable message/envelope objects, shared Net::Blossom SQLite storage and an explicit
 transactional per-recipient outbox and authoritative incoming mailbox receipts. A loopback-only SMTP adapter exercises local
-scripted fixtures, and a one-shot runner records each fenced handoff. Authentication
-and operational network delivery services are not implemented or deployed.
+scripted fixtures, and a one-shot runner records each fenced handoff. A [private IMAP login lab](lab/auth-imap/README.md) connects two Overnet identities to
+stock Thunderbird. Operational network services remain under development.
 
 The value objects preserve raw message octets and content hashes, keep the private
 envelope independent of visible headers, and reject Bcc/Resent-Bcc in finalized
@@ -105,7 +105,7 @@ tokens and fail-closed Store delivery. The [isolated inbound lab](lab/inbound-mt
 exercises real Postfix/Milter/pipe delivery with SQLite and PostgreSQL. It opens
 the same mailbox through Dovecot before and after a Postfix retry and checks the
 UID and attachment bytes.
-Login, production network ingress, deployment and broad ordinary-client
+Production login, network ingress, deployment and broad ordinary-client
 interoperability remain ahead. Reuse maintained CPAN libraries and
 existing MTA and mailbox servers instead of implementing their protocols from scratch.
 

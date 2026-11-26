@@ -172,3 +172,16 @@ lab/inbound-mta/test-pipe-wrapper.py
 lab/inbound-mta/test-postfix.py
 lab/inbound-mta/test-store-fixture.t
 scripts/inbound-mta-lab.sh
+lab/auth-imap/Dockerfile
+lab/auth-imap/README.md
+lab/auth-imap/dovecot.conf
+lab/auth-imap/enrollment.py
+lab/auth-imap/read-attachment.js
+lab/auth-imap/read-mailbox
+lab/auth-imap/sign.pl
+lab/auth-imap/test-agent.pl
+lab/auth-imap/test-client.py
+lab/auth-imap/test-login.py
+lab/auth-imap/thunderbird.py
+lab/auth-imap/verify.pl
+scripts/auth-imap-lab.sh

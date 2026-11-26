@@ -1,0 +1,62 @@
+# Authenticated read-only IMAP lab
+
+The disposable lab delivers different attachments to Alice and Bob through Postfix.
+Each client asks the existing Overnet agent to authorize a fresh TLS key. Stock
+Thunderbird then connects to Dovecot with TLS client authentication and uses its own
+attachment API to read and save the file. The test checks the filename, subject,
+and every decoded byte for each account.
+
+Run the lab on a Linux Docker host from the repository root.
+
+```sh
+bash scripts/auth-imap-lab.sh
+```
+
+The image builds against the pinned Overnet Perl core and its upstream Nostr
+dependency pin. Tests run with a private loopback interface and no host mounts.
+Both Thunderbird profiles, their private keys, and the two lab certificate
+authorities are generated for the run and discarded with the container.
+
+## Sign-in and mailbox selection
+
+1. An operator provisions the mapping from an Overnet public key to a mailbox.
+   The client generates a P-256 TLS key and opens the issuer's Unix socket.
+   The fixed IMAP scope is `imaps://localhost:19993`. The socket resides in a
+   service-owned directory under a trusted parent. A client independently knows
+   the scope and socket location.
+2. The issuer sends a random 256-bit nonce. The client asks the agent for a
+   kind 22242 sign-in event using the shared Overnet authentication exchange.
+   The challenge is `imap-client-cert-v1:<nonce hex>:<SHA-256 hex of DER SubjectPublicKeyInfo>`.
+   Both sides compute it independently. The agent's approval binds the local
+   identity, enrollment program, service locator, scope, and sign-in action.
+3. On that same connection the issuer accepts one response within 60 seconds.
+   The shared core verifier checks the signature, scope and challenge. The
+   issuer selects the mailbox from its public-key map, then signs the approved
+   public key in a five-minute, client-auth-only certificate. The identity key
+   and TLS private key stay with the client.
+4. Dovecot requires TLS and a valid client certificate and offers SASL EXTERNAL.
+   Its local user database assigns a distinct worker UID to each mailbox.
+   The read-only Store helper opens the protected configuration for that UID.
+   Postfix and Dovecot share the same SQLite Store.
+
+The harness launches the real Perl agent with an inherited socket pair. Its lab
+host displays the identity, program, service, access and certificate lifetime on
+a separate private terminal. The test answers both yes and no. A yes grants an
+exact policy for that one agent request. A normal enrollment client can use an already authorized
+agent on `OVERNET_AUTH_SOCK` with `enrollment.py enroll NEW_CLIENT_DIRECTORY`.
+The stock CLI daemon needs a trusted caller binding before it can sign for this
+program. The fixture's inherited channel supplies that binding in the lab.
+
+The server certificate and client-issuing CA are separate. Thunderbird trusts
+the lab server CA and imports its short-lived client key into a fresh private NSS
+profile. Certificate expiry bounds new logins. An already authenticated IMAP
+connection can remain open until it disconnects. Interactive certificate import,
+renewal, revocation, and remote enrollment are outside this private prototype.
+
+The test uses a temporary Thunderbird add-on solely to drive the built-in message
+and attachment APIs. Sign-in is handled by Thunderbird and Dovecot. This run
+covers the two synthetic accounts, read-only INBOX and SQLite. The existing
+inbound retry tests cover both SQLite and PostgreSQL.
+
+The exchange uses the [Overnet authentication specification](https://github.com/overnet-project/spec/blob/main/docs/auth.md).
+Dovecot documents the [TLS client certificate settings](https://doc.dovecot.org/2.4.5/core/config/ssl.html).
