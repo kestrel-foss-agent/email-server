@@ -38,7 +38,7 @@ routing recipients from To/Cc/Bcc. It first accepts only an unambiguous root
 header subset: consistent CRLF or LF, a blank header/body separator, ASCII field
 names immediately followed by a colon, and continuations after a field.
 It rejects control bytes, mixed newlines, orphan continuations and unsupported
-field framing before `Email::Simple` inspects field names. Any Bcc or Resent-Bcc
+field framing while checking each field name. Any Bcc or Resent-Bcc
 field is rejected, including empty, folded, mixed-case and duplicate instances.
 The bytes are never rewritten, even when construction fails.
 
@@ -62,8 +62,6 @@ boundary against arbitrary code that directly changes private object internals.
 ## CPAN choices and evidence
 
 - [Moo](https://metacpan.org/pod/Moo) owns construction and read-only accessors
-- [Email::Simple](https://metacpan.org/pod/Email::Simple) inspects only bounded root
-  headers; its serialization reconstructs headers and is never used for storage
 - [Email::Address::XS](https://metacpan.org/pod/Email::Address::XS) supplies addr-spec
   parsing/formatting; this is distinct from full RFC 5321 SMTP Mailbox validation
 - [Email::MIME](https://metacpan.org/pod/Email::MIME) builds and decodes multipart

@@ -17,7 +17,6 @@ WriteMakefile(
   PREREQ_PM => {
     'strictures'                              => '2',
     'Moo'                                     => '2.005005',
-    'Email::Simple'                           => '2.218',
     'Email::Address::XS'                      => '1.05',
     'Digest::SHA'                             => '0',
     'DBI'                                     => '1.643',

@@ -1,7 +1,6 @@
 requires 'perl', '5.040';
 requires 'strictures', '2';
 requires 'Moo', '2.005005';
-requires 'Email::Simple', '2.218';
 requires 'Email::Address::XS', '1.05';
 requires 'Digest::SHA';
 requires 'DBI', '1.643';

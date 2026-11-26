@@ -85,6 +85,27 @@ q{CREATE TEMP TRIGGER fail_enqueue BEFORE INSERT ON deliveries WHEN NEW.position
   $store->disconnect;
 };
 
+subtest 'SMTP delivers custom-sized header blocks after reopening the outbox' => sub {
+  my $store   = new_store('header-limits');
+  my $headers = join "\r\n", map { "X-Test-$_: " . ('x' x 330) } 1 .. 201;
+  my $bytes   = "$headers\r\n\r\nbody\r\n";
+  my $item    = Overnet::Mail::Submission->new(
+    message           => Overnet::Mail::RawMessage->new(raw_bytes => $bytes),
+    envelope          => Overnet::Mail::Envelope->new(sender => q{}, recipients => ['reader@example.test']),
+    max_header_fields => 201,
+    max_header_bytes  => length($headers),
+  );
+  my $receipt = enqueue($store, $item);
+  my $path    = $store->path;
+  $store->disconnect;
+  $store = Overnet::Mail::Store->new(path => $path);
+  my ($result, $peer) = smtp_run($store, 100);
+  is [@{$result}{qw(delivery_id attempt outcome state)}], [$receipt->{delivery_ids}[0], 1, 'confirmed', 'delivered'],
+    '201 fields and more than 64 KiB of headers reach SMTP on the first attempt';
+  is $peer->{received}, $bytes, 'peer receives the exact accepted bytes';
+  $store->disconnect;
+};
+
 subtest 'a damaged first message does not block a healthy SMTP delivery' => sub {
   my $store   = new_store('unreadable');
   my $item    = submission('healthy@example.test');

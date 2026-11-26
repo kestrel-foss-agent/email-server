@@ -49,8 +49,11 @@ sub deliver {
     croak 'delivery requires a single-recipient claim with RawMessage';
   }
   my $envelope = Overnet::Mail::Envelope->new(sender => $claim->{sender}, recipients => [$claim->{recipient}]);
-  Overnet::Mail::Submission->new(message => $claim->{message}, envelope => $envelope);
-  my $raw     = $claim->{message}->raw_bytes;
+  my $raw      = $claim->{message}->raw_bytes;
+  return _result('permanent', 'message_size') if length($raw) > 10_485_760;
+
+  # Admission limits were applied before enqueue. Recheck every root field for privacy.
+  Overnet::Mail::Submission->check_stored_headers($claim->{message});
   my $invalid = _wire_error($raw, $envelope);
   return _result('permanent', $invalid) if defined $invalid;
 
@@ -92,7 +95,6 @@ sub _attempt {
 
 sub _wire_error {
   my ($raw, $envelope) = @_;
-  return 'message_size'    if length($raw) > 10_485_760;
   return 'message_framing' if substr($raw, -2) ne "\r\n";
   for my $line (split /\r\n/smx, $raw) {
     return 'message_framing'     if $line =~ /[\r\n\x00]/smx;

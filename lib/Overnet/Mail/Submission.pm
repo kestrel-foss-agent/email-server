@@ -3,10 +3,9 @@ package Overnet::Mail::Submission;
 use strictures 2;
 use Moo;
 
-use Carp          qw(croak);
-use Email::Simple ();
-use List::Util    qw(min);
-use Scalar::Util  qw(blessed);
+use Carp         qw(croak);
+use List::Util   qw(min);
+use Scalar::Util qw(blessed);
 
 our $VERSION = '0.001';
 
@@ -30,20 +29,19 @@ sub BUILD {
       croak "$name must be a positive integer";
     }
   }
-  my $headers = $self->_checked_headers;
-  my $parsed  = Email::Simple->new($headers);
-  for my $name ($parsed->header_names) {
-    if (lc($name) eq 'bcc' || lc($name) eq 'resent-bcc') {
-      croak 'outbound MIME must not contain Bcc or Resent-Bcc headers';
-    }
-  }
+  _validate_headers($self->message->raw_bytes, $self->max_header_bytes, $self->max_header_fields);
   return;
 }
 
-sub _checked_headers {
-  my ($self)     = @_;
-  my $raw        = $self->message->raw_bytes;
-  my $scan_bytes = min(length($raw), $self->max_header_bytes + 4);
+sub check_stored_headers {
+  my ($class, $message) = @_;
+  _validate_headers($message->raw_bytes, $message->size_bytes);
+  return;
+}
+
+sub _validate_headers {
+  my ($raw, $max_bytes, $max_fields) = @_;
+  my $scan_bytes = min(length($raw), $max_bytes + 4);
   my $prefix     = substr $raw, 0, $scan_bytes;
   my ($headers, $separator) = $prefix =~ /\A(.*?)(\r\n\r\n|\n\n)/smx;
   if (!defined $separator && $scan_bytes < length $raw) {
@@ -52,12 +50,17 @@ sub _checked_headers {
   if (!defined $separator || !length $headers) {
     croak 'outbound framing requires headers and an explicit blank separator';
   }
-  if (length($headers) > $self->max_header_bytes) {
+  if (length($headers) > $max_bytes) {
     croak 'outbound headers exceed max_header_bytes';
   }
   my $newline = $separator eq "\r\n\r\n" ? "\r\n" : "\n";
   my $fields  = 0;
-  for my $line (split /\Q$newline\E/smx, $headers, -1) {
+  my $start   = 0;
+  while ($start < length $headers) {
+    my $end = index($headers, $newline, $start);
+    if ($end < 0) { $end = length $headers; }
+    my $line = substr $headers, $start, $end - $start;
+    $start = $end + length $newline;
     if ($line =~ /[\x00-\x08\x0a-\x1f\x7f]/smx) {
       croak 'unsupported control byte or mixed newline in outbound headers';
     }
@@ -68,12 +71,15 @@ sub _checked_headers {
     if ($line !~ /\A[\x21-\x39\x3b-\x7e]+:/smx) {
       croak 'unsupported outbound header field framing';
     }
+    if ($line =~ /\A(?:Resent-)?Bcc:/ismx) {
+      croak 'outbound MIME must not contain Bcc or Resent-Bcc headers';
+    }
     ++$fields;
-    if ($fields > $self->max_header_fields) {
+    if (defined $max_fields && $fields > $max_fields) {
       croak 'outbound header count exceeds max_header_fields';
     }
   }
-  return $headers . $separator;
+  return;
 }
 
 1;
@@ -98,7 +104,7 @@ Version 0.001.
 =head1 DESCRIPTION
 
 Keeps recipient routing separate from immutable visible message bytes. Requires
-unambiguous root header framing before inspecting fields with Email::Simple.
+unambiguous root header framing when inspecting field names.
 Any root Bcc or Resent-Bcc field, including empty or repeated fields, is rejected.
 No headers are removed and no bytes are reserialized. Blind recipients belong
 only in the envelope; composing finalized MIME is a separate, later operation.
@@ -121,6 +127,13 @@ C<envelope> objects. The objects must be RawMessage and Envelope instances.
 =head2 message
 
 Returns the RawMessage object; its original bytes remain unchanged.
+
+=head2 check_stored_headers
+
+C<< Overnet::Mail::Submission->check_stored_headers($message) >> rechecks root
+header framing and privacy on a stored RawMessage. The caller bounds the total
+message size before calling. Submission-specific byte and field limits apply at
+construction.
 
 =head2 envelope
 
@@ -147,7 +160,7 @@ No environment variables are read.
 
 =head1 DEPENDENCIES
 
-Perl 5.40, strictures 2, Moo, Email::Simple and Scalar::Util.
+Perl 5.40, strictures 2, Moo, List::Util and Scalar::Util.
 
 =head1 INCOMPATIBILITIES
 

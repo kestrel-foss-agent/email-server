@@ -45,6 +45,8 @@ for my $field (qw(sender recipient)) {
 }
 like dies { $adapter->deliver(claim("Bcc: private\@example.test\r\n\r\nbody\r\n")) }, qr/Bcc or Resent-Bcc/,
   'transport rechecks finalized root-header privacy';
+like dies { $adapter->deliver(claim(("X-Test: ok\r\n" x 201) . "rEsEnT-bCc: hidden\r\n\r\nbody\r\n")) },
+  qr/Bcc or Resent-Bcc/, 'privacy check covers fields beyond the default submission limit';
 
 my @invalid = (
   ["Subject: x\n\nbody\n",                       'message_framing'],

@@ -40,7 +40,9 @@ this prototype; tests cannot establish authenticated or encrypted transport.
 
 `deliver($claim)` takes one RawMessage, one envelope sender and one recipient from
 an existing outbox claim. It rechecks the existing finalized Submission privacy
-boundary. Visible To/Cc/From do not choose envelope recipients or sender; the null
+boundary. The submission sets the header byte and field limits at acceptance.
+The adapter rechecks every root field within its 10 MiB message limit, including
+on older queued messages. Visible To/Cc/From do not choose envelope recipients or sender; the null
 reverse-path remains `MAIL FROM:<>`. Exact address mode preserves quoted local
 parts rather than allowing the client's heuristic address extraction. Bcc remains
 envelope-only. Duplicate queue positions remain distinct attempts.
