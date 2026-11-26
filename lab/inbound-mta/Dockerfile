@@ -1,5 +1,5 @@
-# A separate disposable inbound lab. No Dovecot or outbound delivery transport.
-FROM perl:5.40.1-bookworm
+# Disposable inbound Postfix and read-only Dovecot lab.
+FROM perl:5.40.1-bookworm AS base
 ENV DEBIAN_FRONTEND=noninteractive
 # Only the build has network access. Pin Debian packages to one dated archive,
 # and prevent package scripts from starting any service while installing them.
@@ -9,10 +9,21 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbi
  && apt-get update && apt-get install -y --no-install-recommends \
     postfix postgresql-15 postgresql-client-15 python3-dev python3-venv \
     libmilter-dev libgmp-dev libpq-dev build-essential iproute2 util-linux procps \
+    pkg-config libssl-dev libpcre2-dev zlib1g-dev \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
+
+FROM base AS dovecot
+COPY lab/readonly-imap/bootstrap-dovecot.sh /tmp/bootstrap-dovecot.sh
+RUN sh /tmp/bootstrap-dovecot.sh /lab/dovecot
+
+FROM base
+COPY Makefile.PL cpanfile ./
+COPY lib/Overnet/Mail.pm lib/Overnet/Mail.pm
+RUN cpanm --installdeps .
+COPY --from=dovecot /lab/dovecot/runtime /lab/dovecot/runtime
 COPY . /src
-RUN cpanm --installdeps . \
+RUN lab/readonly-imap/build-plugin.sh /lab/dovecot/runtime /lab/imap-plugins \
  && mkdir -p /lab \
  && python3 -m venv /lab/venv \
  && /lab/venv/bin/pip install --require-hashes -r lab/inbound-mta/requirements.txt \

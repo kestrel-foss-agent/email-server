@@ -18,10 +18,8 @@ On 2026-11-18, all post-merge workflows passed for main commit
   normal, author and source-distribution tests, unchanged 95/85/100 coverage
   floors, and the separate outbound real-MTA custody lab.
 
-The passing inbound suite covers the assertions below, including PostgreSQL
-restart persistence and unsupported administrative requeue deferral. This is
-evidence for the bounded lab, not production readiness or a continuous
-Postfix-to-Dovecot session; see the remaining limits below.
+Those runs cover PostgreSQL restart persistence and administrative requeue
+deferral. The IMAP readback across a real Postfix retry was added later.
 
 ## Why a separate lab
 
@@ -32,10 +30,8 @@ custody, not this inbound adapter. This follow-up uses that same pattern with a
 separate image, separate queue and separate required CI job. It does not modify
 the existing outbound proof or substitute its passing results for inbound tests.
 
-The local editing environment cannot provide Postfix's required service users
-or start the PostgreSQL socket. Installing another client cannot remove that
-boundary. CI supplied the isolated runtime without retrying those restricted
-local operations, changing sandbox policy or using a replacement transport.
+The container supplies the service users, PostgreSQL socket and Dovecot binary
+for both local and CI runs.
 
 ## Run
 
@@ -62,7 +58,7 @@ No actual account or password is used. The Store fixture creates its dedicated
 schema using upstream supported Blossom setup. The delivery helper still only
 exposes receive_delivery, not administrative setup.
 
-## Assertions in the verified CI gate
+## What the lab checks
 
 The same SMTP-to-Store suite runs with SQLite and PostgreSQL:
 
@@ -77,6 +73,10 @@ The same SMTP-to-Store suite runs with SQLite and PostgreSQL:
   a Store route. Both remain queued. Restart and actual pipe retry preserve
   Alice's token, timestamp and UID. Adding Bob's route drains the existing queue
   without duplicating Alice.
+- A fresh Dovecot IMAP client opens Alice's mailbox before the retry and again
+  after the queue drains. Each session must see exactly one message with the
+  original UID and UIDVALIDITY, fetch its exact MIME bytes and recover the
+  attachment filename and all 256 payload bytes.
 - New byte-identical SMTP submissions and reinjection of a valid old token get
   independent tokens and new UIDs. Sender headers never recover trusted identity.
 - Privileged `postsuper -r` is observed separately from ordinary restart. The
@@ -116,10 +116,6 @@ disabled through `authorized_submit_users`; this endpoint is not a network liste
 Internet client transport, catch-all, alias expansion or automatic Bcc route
 is enabled. This is not a production configuration template.
 
-The existing standalone Dovecot readback workflow stays mandatory and unchanged.
-This new job inspects authoritative Store bytes directly, so it does not yet
-prove one continuous real-Postfix-to-Dovecot session. PostgreSQL Dovecot readback
-through this new intake remains a separate extension even after this gate passes.
 Neither test suite establishes power-loss durability, rollback-safe backups,
 production retention/quota, SMTPUTF8, TLS, DNS, delivery notifications or general
 mail-client compatibility. No exactly-once Internet delivery claim is made.

@@ -8,6 +8,8 @@ not actual power failure or lost SMTP-250 simulation.
 """
 import argparse
 import base64
+from email import policy
+from email.parser import BytesParser
 import hashlib
 import json
 import os
@@ -33,6 +35,7 @@ CONTENT = (b'From: sender@reference.invalid\r\nTo: header-only@reference.invalid
            b'MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=lab\r\n\r\n'
            b'--lab\r\nContent-Type: text/plain\r\n\r\n.dot\r\n.\r\n..two\r\n'
            b'--lab\r\nContent-Type: application/octet-stream\r\n'
+           b'Content-Disposition: attachment; filename="fixture.bin"\r\n'
            b'Content-Transfer-Encoding: base64\r\n\r\n' +
            base64.b64encode(bytes(range(256))) + b'\r\n--lab--\r\n')
 WIRE = (TOKEN_HEADER + b': ' + b'0' * 64 + b'\r\n' +
@@ -148,6 +151,19 @@ def snapshot():
     return fixture('snapshot')
 
 
+def read_delivered_mail(mailbox):
+    observed = json.loads(run('runuser', '-u', 'intake', '--', '/lab/venv/bin/python',
+                              '/src/lab/inbound-mta/test-readback.py', '--delivered-store', str(CONFIG),
+                              '--prefix', '/lab/dovecot/runtime', '--plugin-dir', '/lab/imap-plugins'))
+    check((observed['uidvalidity'], observed['uid']) == (mailbox['uidvalidity'], int(mailbox['entries'][0]['uid'])),
+          'IMAP exposes the original Store mailbox generation and UID')
+    raw = base64.b64decode(observed['raw_b64'], validate=True)
+    check(raw == CONTENT, 'IMAP returns the exact multipart message submitted through Postfix, excluding intake headers')
+    attachment, = BytesParser(policy=policy.default).parsebytes(raw).iter_attachments()
+    check(attachment.get_filename() == 'fixture.bin' and attachment.get_payload(decode=True) == bytes(range(256)),
+          'the attachment filename and all 256 decoded bytes match')
+
+
 def entry_list(state, mailbox):
     return state['mailboxes'].get(mailbox, {}).get('entries', [])
 
@@ -198,6 +214,7 @@ def main():
     token, _, addresses, received_at = ledger[0]
     check(sorted(json.loads(addresses)) == [A, B], 'ledger uses envelope recipients only')
     first = entry_list(original, 'alice')[0]
+    read_delivered_mail(original['mailboxes']['alice'])
     check(first['idempotency_key'] == token and int(first['received_at']) == received_at,
           'Store receipt retains trusted token and original intake timestamp')
     control('postfix-stop')
@@ -219,6 +236,7 @@ def main():
     partial = snapshot()
     check_entries(partial, {'alice': 1, 'bob': 1}, {'alice': [CONTENT], 'bob': [CONTENT]})
     check(entry_list(partial, 'alice') == entry_list(original, 'alice'), 'Bob recovery cannot change Alice custody')
+    read_delivered_mail(original['mailboxes']['alice'])
     check(entry_list(partial, 'bob')[0]['idempotency_key'] == token, 'both recipients retain same intake identity')
 
     smtp_submit(WIRE, (A,))

@@ -102,9 +102,9 @@ receipts, with unknown-recipient rejection and retry/crash tests. An
 retry transcript specify the adapter boundary. A [persistent intake and local
 delivery prototype](lab/inbound-mta/README.md) now implements independent durable
 tokens and fail-closed Store delivery. The [isolated inbound lab](lab/inbound-mta/real-postfix.md)
-has passed real Postfix/Milter/pipe CI with SQLite and PostgreSQL. This verifies
-the bounded synthetic prototype, not production ingress or a continuous
-Postfix-to-Dovecot session. The synthetic fixture itself does not implement an MTA.
+exercises real Postfix/Milter/pipe delivery with SQLite and PostgreSQL. It opens
+the same mailbox through Dovecot before and after a Postfix retry and checks the
+UID and attachment bytes.
 Login, production network ingress, deployment and broad ordinary-client
 interoperability remain ahead. Reuse maintained CPAN libraries and
 existing MTA and mailbox servers instead of implementing their protocols from scratch.

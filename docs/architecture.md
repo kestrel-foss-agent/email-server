@@ -64,5 +64,5 @@ same authority; no second independent mailbox state is introduced.
 now have bounded Store implementations and tests. Authentication, writable IMAP
 semantics, production ingress and broad ordinary-client interoperability remain
 unimplemented or unverified boundaries. The [inbound lab](../lab/inbound-mta/real-postfix.md)
-does not yet prove a continuous real-Postfix-to-Dovecot session or PostgreSQL
-Dovecot readback through the new intake.
+reads the same delivery through Dovecot before and after a Postfix retry, using
+both SQLite and PostgreSQL.

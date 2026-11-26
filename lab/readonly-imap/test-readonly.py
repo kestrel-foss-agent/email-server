@@ -33,8 +33,6 @@ HERE = Path(__file__).resolve().parent
 PERL = shutil.which('perl')
 PERL5LIB = os.environ.get('PERL5LIB', '')
 ENV = {'PATH': str(Path(PERL).parent)+':/usr/bin:/bin', 'USER': 'overnet-synthetic-fixture', 'PERL5LIB': PERL5LIB}
-if ARGS.engine == 'postgres' and not os.environ.get('OVERNET_TEST_PG_DSN'):
-    PARSER.error('--engine postgres requires OVERNET_TEST_PG_DSN; skipping is not allowed')
 VERSION = subprocess.check_output([str(PREFIX/'sbin/dovecot'), '--version'], text=True).strip().split()[0]
 if VERSION != '2.4.5':
     PARSER.error('This integration requires exactly Dovecot 2.4.5')
@@ -82,6 +80,11 @@ def deadline(*_):
 
 class ReadOnlyIntegration(unittest.TestCase):
     def setUp(self):
+        self.prepare_client()
+        self.config = self.new_config()
+        self.fixture('init')
+
+    def prepare_client(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='overnet-readonly-imap-')
         self.root = Path(self.tmp.name)
         self.clients, self.logs, self.cleanup_configs = [], [], []
@@ -92,8 +95,6 @@ class ReadOnlyIntegration(unittest.TestCase):
         self.wrapper.write_text('#!'+PERL+'\n' +
                                 "my $file = pack('H*', '"+helper_hex+"'); exec {$^X} $^X, $file, @ARGV; die \"helper exec failed\\n\";\n")
         self.wrapper.chmod(0o700)
-        self.config = self.new_config()
-        self.fixture('init')
         signal.signal(signal.SIGALRM, deadline)
         signal.alarm(90)
 
@@ -595,5 +596,7 @@ class ReadOnlyIntegration(unittest.TestCase):
 
 
 if __name__ == '__main__':
+    if ARGS.engine == 'postgres' and not os.environ.get('OVERNET_TEST_PG_DSN'):
+        PARSER.error('--engine postgres requires OVERNET_TEST_PG_DSN; skipping is not allowed')
     print(f'Real {ARGS.engine} Store + Blossom + Dovecot {VERSION}; synthetic pipe-only test', flush=True)
     unittest.main(argv=[__file__]+UNIT_ARGS, verbosity=2)

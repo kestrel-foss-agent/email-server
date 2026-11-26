@@ -5,10 +5,9 @@ Internet SMTP listener or real mail.**
 The Python/libmilter intake and one-recipient delivery command implement the
 identity boundary using the existing Perl Store, without another mailbox authority.
 The disposable multi-user CI lab has passed real Postfix/Milter/pipe integration
-with SQLite and PostgreSQL 15. Standalone Dovecot 2.4.5 readback from this new
-SQLite delivery path has also passed. These are separate checks: one continuous
-real-Postfix-to-Dovecot session and PostgreSQL Dovecot readback through this new
-intake remain unverified. See the [verified CI evidence](real-postfix.md#verified-ci).
+with SQLite and PostgreSQL 15. The recovery test also uses Dovecot 2.4.5 to
+read the delivered attachment from each Store before and after Postfix retries.
+The [CI history](real-postfix.md#verified-ci) records the earlier component checks.
 
 ## Components and trust
 

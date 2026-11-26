@@ -14,10 +14,8 @@ to Postfix and delivery into a separate reference Dovecot mailbox. The
 [read-only IMAP lab](../lab/readonly-imap/README.md) retrieves the authoritative
 Store through Dovecot after direct Store calls. The separate
 [inbound lab](../lab/inbound-mta/real-postfix.md#verified-ci) now demonstrates
-real Postfix delivery into Store. SQLite intake-to-Dovecot readback also passes,
-but one continuous real-Postfix-to-Dovecot session and PostgreSQL Dovecot readback
-through this new intake remain separate extensions. Those should connect the
-existing boundaries, not create another mailbox authority or SMTP/IMAP parser.
+real Postfix delivery into Store and reads that mailbox through Dovecot. The
+recovery case runs against both SQLite and PostgreSQL.
 
 ## Trusted delivery request
 
@@ -145,9 +143,7 @@ normal, lost-ack and partial-recipient retries. Component tests separately cover
 input bounds, EOF/truncation, deadlines and metadata spoofing. The synthetic
 fixture remains an oracle, not a substitute for those linked integration runs.
 
-Keep all these gates when extending readback to one continuous real-Postfix-to-
-Dovecot session and to PostgreSQL Dovecot readback through this new intake.
-Neither extension, production readiness nor power-loss durability is established
-by the current passing lab.
+The recovery case checks the original UID and attachment through IMAP after
+Postfix retries a delivery whose Store acknowledgement was lost.
 No authentication prototype, new external listener, real mail, deployment or
 changes to restricted/unreviewed reuse code are part of this increment.
