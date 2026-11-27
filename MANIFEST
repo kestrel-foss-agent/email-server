@@ -175,6 +175,10 @@ scripts/inbound-mta-lab.sh
 lab/auth-imap/Dockerfile
 lab/auth-imap/README.md
 lab/auth-imap/burner.yml
+lab/auth-imap/burner_worker.py
+lab/auth-imap/concurrent_mail.py
+lab/auth-imap/concurrent.yml
+lab/auth-imap/test-concurrent.py
 lab/auth-imap/dovecot.conf
 lab/auth-imap/enrollment.py
 lab/auth-imap/read-attachment.js

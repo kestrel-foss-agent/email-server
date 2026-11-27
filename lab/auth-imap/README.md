@@ -27,6 +27,40 @@ inspect `report.json` for run status and the health command's stdout under
 `logs/provider/` for each mail assertion. This scenario measures functional
 correctness and launches zero load workers.
 
+## Concurrent delivery
+
+From the top-level workspace, run the separate SQLite delivery workload with
+Docker and Burner. The worker opens four SMTP connections and sends 25 distinct
+messages per sender, split evenly between Alice and Bob. Two authenticated
+IMAP readers monitor their own inboxes during delivery and refresh once more
+after the Postfix queue drains.
+
+```sh
+OVERNET_MAIL_ROOT="$PWD/repos/email-server" OVERNET_BURNER_LIFECYCLE_TIMEOUT=2400 \
+  plx repos/overnet-burner/bin/overnet-burner run --runner rex-local-workers \
+  --scenario repos/email-server/lab/auth-imap/concurrent.yml
+```
+
+The run directory contains `report.json` with these fields.
+
+- `extensions.mail_delivery` with the sent and SMTP-accepted counts, unique
+  accepted messages delivered in total and by inbox, accepted messages missing
+  there, extra copies of an ID, copies seen in the wrong inbox, and unexpected
+  copies with no matching acceptance. One wrong-inbox copy can also be missing
+  from the intended inbox.
+- `metrics.operations.imap_visibility.latency_ms` with the time from the SMTP
+  client's final acceptance reply to the first IMAP search that saw the UID
+  in the intended inbox. This includes the readers' polling delay. A message
+  already visible at acceptance has zero measured latency.
+- `run.verdict` with the result. The zero-error threshold requires 100 successful
+  sends, exactly 50 correct deliveries per inbox, no extra copies, and an empty
+  queue. Latency is recorded as a baseline without a time threshold.
+
+For an automated pass/fail check, use `jq -e '.run.verdict == "performance_passed"'`
+on the report. Burner records individual observations in `metrics.jsonl`.
+
+## Lab environment
+
 The image builds against the pinned Overnet Perl core and its upstream Nostr
 dependency pin. Tests run with a private loopback interface and no host mounts.
 Both Thunderbird profiles, their private keys, and the two lab certificate

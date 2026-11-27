@@ -7,9 +7,11 @@ import os
 from pathlib import Path
 import pwd
 import shutil
+import signal
 import smtplib
 import socket
 import subprocess
+import sys
 import time
 
 from enrollment import HERE, ROOT, SOCKET
@@ -75,7 +77,7 @@ def fixture(*args):
                STORE / 'store.json', *args, capture_output=True, text=True).stdout
 
 
-def deliver():
+def start_delivery():
     control = '/lab/control'
     Path('/lab/services.log').touch()
     run('postfix', 'check')
@@ -83,31 +85,31 @@ def deliver():
     fixture('provision', 'alice@reference.invalid', 'alice', 'bob@reference.invalid', 'bob')
     run(control, 'milter-start')
     run(control, 'postfix-start')
-    try:
-        for name in ACCOUNTS:
-            msg = EmailMessage(policy=SMTP)
-            msg['From'] = 'sender@reference.invalid'
-            msg['To'] = name + '@reference.invalid'
-            msg['Subject'] = 'Mail for ' + name
-            msg.set_content('Private message for ' + name)
-            payload = bytes(range(256))
-            msg.add_attachment(payload if name == 'alice' else payload[::-1], maintype='application',
-                               subtype='octet-stream', filename=name + '.bin')
-            with smtplib.SMTP('127.0.0.1', 2525, timeout=10) as smtp:
-                assert smtp.send_message(msg) == {}
-        def both_delivered():
-            state = json.loads(fixture('snapshot'))
-            return all(state['mailboxes'][name]['message_count'] == 1 for name in ACCOUNTS)
-        wait_for(both_delivered)
-    finally:
-        run(control, 'stop')
+
+
+def deliver():
+    for name in ACCOUNTS:
+        msg = EmailMessage(policy=SMTP)
+        msg['From'] = 'sender@reference.invalid'
+        msg['To'] = name + '@reference.invalid'
+        msg['Subject'] = 'Mail for ' + name
+        msg.set_content('Private message for ' + name)
+        payload = bytes(range(256))
+        msg.add_attachment(payload if name == 'alice' else payload[::-1], maintype='application',
+                           subtype='octet-stream', filename=name + '.bin')
+        with smtplib.SMTP('127.0.0.1', 2525, timeout=10) as smtp:
+            assert smtp.send_message(msg) == {}
+    def both_delivered():
+        state = json.loads(fixture('snapshot'))
+        return all(state['mailboxes'][name]['message_count'] == 1 for name in ACCOUNTS)
+    wait_for(both_delivered)
+
+
+def configure_readers():
     db = STORE / 'store.sqlite'
     shutil.chown(db, group='mailread')
     db.chmod(0o640)
     STORE.chmod(0o711)
-
-
-def configure_readers():
     readers = ROOT / 'readers'
     readers.mkdir()
     users = []
@@ -140,9 +142,17 @@ def main():
         raise RuntimeError('requires the network-isolated auth IMAP lab container')
     ROOT.mkdir()
     credentials()
-    deliver()
-    configure_readers()
+    if sys.argv[1:] not in ([], ['serve']):
+        raise ValueError('expected no arguments or serve')
+    serving = sys.argv[1:] == ['serve']
     with ExitStack() as services:
+        smtp = services.enter_context(ExitStack())
+        smtp.callback(run, '/lab/control', 'stop')
+        start_delivery()
+        if not serving:
+            deliver()
+            smtp.close()
+        configure_readers()
         issuer = subprocess.Popen(['/usr/bin/python3', HERE / 'enrollment.py', 'serve'],
                                   user='mailissuer', group='mailissuer', extra_groups=[])
         services.callback(stop, issuer)
@@ -162,6 +172,10 @@ def main():
                 return s.connect_ex(('127.0.0.1', 19993)) == 0
         try:
             wait_for(imap_ready)
+            if serving:
+                (ROOT / 'ready').touch()
+                signal.pause()
+                return
             for account in ACCOUNTS:
                 other, = set(ACCOUNTS) - {account}
                 client(account, '/usr/bin/python3', HERE / 'test-client.py', 'read', account, other)

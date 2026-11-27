@@ -33,6 +33,7 @@ jobs:
         run: |
           "$RUNNER_TEMP/intake-python/bin/python" lab/inbound-mta/test-intake.py
           "$RUNNER_TEMP/intake-python/bin/python" lab/inbound-mta/test-pipe-wrapper.py
+          python3 -B lab/auth-imap/test-concurrent.py
           prove -Ilib t/inbound-mta-contract.t t/inbound.t t/inbound-recovery.t lab/inbound-mta/test-store-fixture.t
       - name: Build pinned Dovecot and verify intake Store readback
         run: |
