@@ -36,10 +36,10 @@ WriteMakefile(
     resources   => {
       repository => {
         type => 'git',
-        url  => 'https://github.com/kestrel-foss-agent/overnet-mail.git',
-        web  => 'https://github.com/kestrel-foss-agent/overnet-mail',
+        url  => 'https://github.com/overnet-project/email-server.git',
+        web  => 'https://github.com/overnet-project/email-server',
       },
-      bugtracker => {web => 'https://github.com/kestrel-foss-agent/overnet-mail/issues'},
+      bugtracker => {web => 'https://github.com/overnet-project/email-server/issues'},
     },
   },
 );

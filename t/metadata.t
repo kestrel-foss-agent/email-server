@@ -21,6 +21,10 @@ my $meta = CPAN::Meta->load_file('MYMETA.json');
 is $meta->name,      'Overnet-Mail', 'distribution name';
 is $meta->version,   '0.001',        'version is loaded from the source module';
 is [$meta->license], ['gpl_3'],      'GPLv3 distribution metadata';
+my $resources = $meta->resources;
+is $resources->{repository}{url}, 'https://github.com/overnet-project/email-server.git', 'canonical Git clone URL';
+is $resources->{repository}{web}, 'https://github.com/overnet-project/email-server',     'canonical repository web URL';
+is $resources->{bugtracker}{web}, 'https://github.com/overnet-project/email-server/issues', 'canonical bug tracker URL';
 my $prereqs = $meta->effective_prereqs;
 is $prereqs->requirements_for('runtime', 'requires')->requirements_for_module('strictures'), '2', 'strictures declared';
 is $prereqs->requirements_for('test', 'requires')->requirements_for_module('Test2::V0'), '0',
