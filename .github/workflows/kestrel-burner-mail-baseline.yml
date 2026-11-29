@@ -1,0 +1,98 @@
+name: Burner concurrent mail evidence
+on:
+  push:
+    branches: [kestrel/burner-mail-baseline]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    if: github.repository == 'kestrel-foss-agent/email-server'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Check out exact Email Server baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e22aff228c4b556236c41be455dca1471f526a86
+          path: email-server
+          persist-credentials: false
+      - name: Check out exact Burner revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: overnet-project/overnet-burner
+          ref: 679bccc529409ea670a5cb8fbb8cc24cf8bc8118
+          path: burner
+          persist-credentials: false
+      - name: Check out exact Overnet Perl revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: overnet-project/overnet-perl
+          ref: 63c450f5d36582e260e73e931271a9b02e0c9197
+          path: overnet-perl
+          persist-credentials: false
+      - uses: shogo82148/actions-setup-perl@a99edab616eaa8a66bbc16363c77a83361e5f2ce
+        with:
+          perl-version: '5.40'
+      - name: Verify Docker and install Burner dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          docker version > evidence/docker-version.txt
+          for p in email-server burner overnet-perl; do
+            printf '%s %s\n' "$p" "$(git -C "$p" rev-parse HEAD)"
+          done | tee evidence/revisions.txt
+          sudo apt-get update
+          sudo apt-get install -y libgmp-dev
+          sh overnet-perl/core-perl/maint/install-net-nostr.sh --notest
+          cpanm --notest --installdeps ./burner
+          perl -MRex -MNet::Nostr -e 'printf "Perl %s; Rex %s; Net::Nostr %s\n", $^V, $Rex::VERSION, $Net::Nostr::VERSION' | tee evidence/host-versions.txt
+          python3 email-server/lab/auth-imap/test-concurrent.py
+      - name: Run unmodified concurrent mail scenario
+        env:
+          OVERNET_BURNER_LIFECYCLE_TIMEOUT: '2400'
+        run: |
+          set -euo pipefail
+          export OVERNET_MAIL_ROOT="$GITHUB_WORKSPACE/email-server"
+          scenario="$OVERNET_MAIL_ROOT/lab/auth-imap/concurrent.yml"
+          state="$GITHUB_WORKSPACE/evidence/runs/baseline/mail-container"
+          perl burner/bin/overnet-burner validate --scenario "$scenario"
+          (
+            for ((i=0; i<1320; i++)); do
+              if [[ -s "$state" ]]; then
+                read -r name < "$state" || continue
+                if [[ "$name" == overnet-auth-imap-* ]] && [[ "$(docker inspect --format '{{ index .Config.Labels "org.overnet.mail-lab.state" }}' "$name")" == "$state" ]]; then
+                  docker inspect --format '{{.Image}}' "$name" > evidence/image-id.txt
+                  docker exec "$name" cat /lab/versions.txt > evidence/lab-versions.txt
+                  break
+                fi
+              fi
+              sleep 2
+            done
+          ) &
+          observer=$!
+          trap 'kill "$observer" 2>/dev/null || true; wait "$observer" 2>/dev/null || true' EXIT
+          status=0
+          perl burner/bin/overnet-burner run --runner rex-local-workers --scenario "$scenario" --runs-dir "$GITHUB_WORKSPACE/evidence/runs" --run-id baseline 2>&1 | tee evidence/burner-cli.log || status=$?
+          report=evidence/runs/baseline/report.json
+          if [[ -s "$report" ]]; then
+            jq '{verdict:.run.verdict,collected:.metrics.collected,mail:.extensions.mail_delivery,visibility:.metrics.operations.imap_visibility}' "$report"
+          fi
+          test "$status" -eq 0
+          jq -e '.run.verdict == "performance_passed" and .metrics.collected == true and (.extensions.mail_delivery | .sent == 100 and .accepted == 100 and .delivered == 100 and .delivered_by_inbox == {"alice":50,"bob":50} and .missing == 0 and .duplicate == 0 and .wrong_inbox == 0 and .unexpected == 0 and .queue_empty == true and .passed == true)' "$report"
+      - name: Retain evidence and per-worker metrics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: burner-concurrent-mail-evidence
+          retention-days: 14
+          path: |
+            evidence/*.txt
+            evidence/burner-cli.log
+            evidence/runs/baseline/plan.json
+            evidence/runs/baseline/config.normalized.json
+            evidence/runs/baseline/manifest.json
+            evidence/runs/baseline/report.json
+            evidence/runs/baseline/scenario.yml
+            evidence/runs/baseline/metrics.jsonl
+            evidence/runs/baseline/metrics/
+            evidence/runs/baseline/logs/
