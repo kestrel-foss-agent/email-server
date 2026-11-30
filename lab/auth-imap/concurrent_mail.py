@@ -8,6 +8,7 @@ import imaplib
 import json
 from pathlib import Path
 import pwd
+import re
 import smtplib
 import ssl
 import subprocess
@@ -60,6 +61,33 @@ def checked(response):
     return data
 
 
+def fetch_message_ids(imap, uids):
+    """Fetch unseen header literals in bounded batches, keyed by the returned UID."""
+    ids = {}
+    uid_field = rb'(?:^|[ (])UID ([0-9]+)(?=[ )])'
+    for offset in range(0, len(uids), 16):
+        batch = uids[offset:offset + 16]
+        rows = checked(imap.uid('FETCH', b','.join(batch), '(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])'))
+        expected = set(batch)
+        for index, row in enumerate(rows):
+            if not isinstance(row, tuple):
+                continue
+            lead, header = row
+            # imaplib splits each FETCH literal and its trailing fields into two entries.
+            tail = rows[index + 1] if index + 1 < len(rows) else None
+            if not isinstance(tail, bytes) or not tail.endswith(b')'):
+                raise RuntimeError('IMAP FETCH header has no closing response')
+            matches = re.findall(uid_field, lead + b' ' + tail)
+            if len(matches) != 1 or matches[0] not in expected:
+                raise RuntimeError('IMAP FETCH header has an unexpected or duplicate UID')
+            uid = matches[0]
+            expected.remove(uid)
+            ids[uid] = BytesHeaderParser().parsebytes(header).get('Message-ID')
+        if expected:
+            raise RuntimeError('IMAP FETCH did not return every requested header')
+    return ids
+
+
 def observe(account):
     home = Path.home()
     ctx = ssl.create_default_context(cafile=ROOT / 'server-ca.crt')
@@ -76,12 +104,8 @@ def observe(account):
             checked(imap.noop())
             uids = checked(imap.uid('SEARCH', None, 'ALL'))[0].split()
             visible = time.monotonic()
-            for uid in uids:
-                if uid in seen:
-                    continue
-                rows = checked(imap.uid('FETCH', uid, '(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])'))
-                header, = [row[1] for row in rows if isinstance(row, tuple)]
-                message_id = BytesHeaderParser().parsebytes(header).get('Message-ID')
+            pending = [uid for uid in uids if uid not in seen]
+            for uid, message_id in fetch_message_ids(imap, pending).items():
                 seen[uid] = dict(id=message_id, account=account, visible=visible)
             if final:
                 final_uids = set(uids)
