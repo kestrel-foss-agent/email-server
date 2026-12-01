@@ -6,6 +6,9 @@ schemas. Uses Dovecot over process pipes, never an IMAP network listener.
 """
 import argparse
 import base64
+from email import policy
+from email.message import EmailMessage
+from email.parser import BytesParser
 import hashlib
 import imaplib
 import json
@@ -593,6 +596,44 @@ class ReadOnlyIntegration(unittest.TestCase):
             self.assertEqual(self.body(c, uid), PLAIN)
         c.logout()
         self.assertEqual(self.fixture('state'), before)
+
+
+    def test_22_unicode_filename_and_multipart_alternative_readback(self):
+        self.fixture('route', recipient='Alice@example.test')
+        filename = 'Résumé – 雪 and photos.bin'
+        text = 'Café, naïve and 雪'
+        attachment = bytes(range(256)) * 73
+        message = EmailMessage(policy=policy.SMTP)
+        message['From'] = 'Sender <sender@example.test>'
+        message['To'] = 'Alice <Alice@example.test>'
+        message['Message-ID'] = '<encoded-filename@example.invalid>'
+        message['Subject'] = 'Résumé de la réunion 雪'
+        message['Date'] = 'Mon, 30 Nov 2026 00:00:00 +0000'
+        message.set_content(text, cte='quoted-printable')
+        message.add_alternative('<p>'+text+'</p>', subtype='html', cte='quoted-printable')
+        message.add_attachment(attachment, maintype='application', subtype='octet-stream',
+                               filename=filename)
+        raw = message.as_bytes()
+        self.assertIn(b'filename*', raw)
+        self.assertEqual(self.receive_delivery(raw=raw)['status'], 'received')
+
+        c = self.client(expected=1)
+        self.assertEqual(c.uid('SEARCH', None, 'ALL'), ('OK', [b'1']))
+        retrieved = self.body(c, 1)
+        self.assertEqual(retrieved, raw)
+        self.assertEqual(base64.b64decode(self.body(c, 1, 'BODY.PEEK[2]')), attachment)
+        parsed = BytesParser(policy=policy.default).parsebytes(retrieved)
+        self.assertEqual(str(parsed['Subject']), str(message['Subject']))
+        for part_type in ['plain', 'html']:
+            self.assertIn(text, parsed.get_body(preferencelist=(part_type,)).get_content())
+        part, = parsed.iter_attachments()
+        self.assertEqual(part.get_filename(), filename)
+        self.assertEqual(part.get_payload(decode=True), attachment)
+
+        status, flags = c.uid('FETCH', '1', '(FLAGS)')
+        self.assertEqual(status, 'OK', flags)
+        self.assertNotIn(rb'\Seen', b' '.join(flags))
+        self.assertEqual(c.logout()[0], 'BYE')
 
 
 if __name__ == '__main__':
