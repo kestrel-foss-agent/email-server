@@ -1,0 +1,46 @@
+name: Diagnose Email Server CPAN build
+on:
+  push:
+    branches: [kestrel/diagnose-email23-cmake]
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [control, system-cmake]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 2d0fd2bb659dcfeb40b052ba344207ea18fd919a
+          persist-credentials: false
+      - name: Reproduce pinned dependency layer and retain diagnostics
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 2d0fd2bb659dcfeb40b052ba344207ea18fd919a
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          src = Path('lab/inbound-mta/Dockerfile').read_text()
+          pre, sep, _ = src.partition('FROM base AS dovecot\n')
+          if not sep:
+              raise SystemExit('unexpected Dockerfile structure')
+          base = 'FROM perl:5.40.1-bookworm AS base'
+          assert pre.count(base) == 1
+          pre = pre.replace(base, 'FROM perl:5.40.1-bookworm@sha256:7332b3bc6d265e38a50bf26cc3dbeddf4e4cbe62845a9c214595c11f5c37eb72 AS base')
+          if os.environ['MODE'] == 'system-cmake':
+              assert pre.count('pkg-config libssl-dev') == 1
+              pre = pre.replace('pkg-config libssl-dev', 'pkg-config cmake libssl-dev')
+          Path('diagnostic.Dockerfile').write_text(pre + '''COPY Makefile.PL cpanfile ./
+          COPY lib/Overnet/Mail.pm lib/Overnet/Mail.pm
+          RUN command -v cmake && cmake --version || true
+          RUN cpanm --installdeps . || { rc=$?; for f in /root/.cpanm/work/*/build.log; do if [ -f "$f" ]; then echo '--- CPAN log tail ---'; tail -120 "$f"; fi; done; exit "$rc"; }
+          RUN perl -MAlien::cmake3 -e 'print "Alien::cmake3 $Alien::cmake3::VERSION install type: ", (eval { Alien::cmake3->install_type() } // "not reported"), "\\n"'
+          ''')
+          PY
+          docker build --progress=plain -f diagnostic.Dockerfile .

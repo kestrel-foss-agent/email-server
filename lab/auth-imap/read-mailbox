@@ -1,4 +1,0 @@
-#!/bin/sh
-# Dovecot userdb assigns one OS uid per authenticated mailbox.
-set -eu
-exec /usr/local/bin/perl /src/lab/readonly-imap/store-helper.pl "$1/$(id -u).json"
