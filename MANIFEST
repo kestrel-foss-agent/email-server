@@ -164,6 +164,7 @@ lab/inbound-mta/test-readback.py
 lab/inbound-mta/Dockerfile
 lab/inbound-mta/control
 lab/inbound-mta/main.cf
+lab/inbound-mta/milter-lifecycle.py
 lab/inbound-mta/master.cf
 lab/inbound-mta/pipe-delivery
 lab/inbound-mta/real-postfix.md
