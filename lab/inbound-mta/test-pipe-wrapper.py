@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local SQLite tests of the lab fault seam; no Postfix or Milter wire claim."""
 import hashlib
+import io
 import importlib.machinery
 import importlib.util
 import json
@@ -12,7 +13,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-import intake
+import intake_fixture as intake
 
 HERE = Path(__file__).resolve().parent
 loader = importlib.machinery.SourceFileLoader('pipe_delivery', str(HERE / 'pipe-delivery'))
@@ -37,10 +38,9 @@ class PipeWrapperTests(unittest.TestCase):
                                   'provision', A, 'alice'], capture_output=True, timeout=15)
         self.assertEqual(fixture.returncode, 0,
                          'Store fixture failed: ' + fixture.stderr.decode(errors='replace'))
-        self.ledger = intake.Ledger.initialize(self.base / 'ledger.sqlite')
-        self.token = self.ledger.issue(lab.CONTENT, [A, B], 1700000000)
-        self.raw = (b'Received: by fixture.invalid id SYNTHETIC\r\n' +
-                    intake.TOKEN_HEADER.encode() + b': ' + self.token.encode() + b'\r\n' + lab.CONTENT)
+        self.ledger = intake.initialize(self.base / 'ledger.sqlite')
+        self.token = intake.issue(self.ledger, lab.CONTENT, [A, B])
+        self.raw = intake.queue_bytes(self.token, lab.CONTENT)
 
     def rows(self):
         with sqlite3.connect(self.base / 'store.sqlite') as db:
@@ -62,7 +62,7 @@ class PipeWrapperTests(unittest.TestCase):
                                               'OVERNET_INBOUND_MTA_LAB': '1'}), \
                 mock.patch.object(pipe.sys, 'argv', ['pipe-delivery', A]), \
                 mock.patch.object(pipe.Path, 'is_file', return_value=True), \
-                mock.patch.object(pipe.intake, 'read_bounded', return_value=self.raw), \
+                mock.patch.object(pipe.sys, 'stdin', mock.Mock(buffer=io.BytesIO(self.raw))), \
                 mock.patch.object(pipe, 'attempt', side_effect=observe_attempt) as attempt:
             self.assertEqual(pipe.main(), 0)
             attempt.assert_called_once()
@@ -78,7 +78,7 @@ class PipeWrapperTests(unittest.TestCase):
         before = self.rows()
         self.assertEqual(pipe.attempt(self.base, A, self.raw), 0)
         self.assertEqual(self.rows(), before)
-        self.assertEqual(before, [('alice', 1, self.token, 1700000000)])
+        self.assertEqual(before, [('alice', 1, self.token.decode('ascii'), 1700000000)])
         self.assertEqual(self.event()['outcome'], 'acknowledged')
         self.assertEqual(self.event()['message_sha256'], hashlib.sha256(lab.CONTENT).hexdigest())
 
@@ -122,7 +122,7 @@ class PipeWrapperTests(unittest.TestCase):
         requeued = b'Received: by pickup.reference.invalid id REQUEUED\r\n' + self.raw
         self.assertEqual(pipe.attempt(self.base, A, requeued), 75)
         self.assertEqual(self.event()['outcome'], 'deferred')
-        self.assertEqual(self.event()['token'], self.token)
+        self.assertEqual(self.event()['token'], self.token.decode('ascii'))
         self.assertEqual(self.rows(), before)
 
     def test_main_without_lab_authorization_fails_closed(self):

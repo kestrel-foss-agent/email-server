@@ -42,7 +42,7 @@ bash scripts/inbound-mta-lab.sh check
 ```
 
 The image uses official Debian snapshot dependencies, the repository's published
-CPAN dependency contract and hash-pinned pymilter. Dependency downloads occur at
+CPAN dependency contract and the pinned standalone Perl Postfix adapter. Dependency downloads occur at
 build time with package service startup disabled. The test container has
 `--network none`, no published ports, host mounts, Docker socket or privileged
 mode. Interfaces, routes and listeners are checked in the container. SMTP binds
@@ -62,9 +62,9 @@ exposes receive_delivery, not administrative setup.
 
 The same SMTP-to-Store suite runs with SQLite and PostgreSQL:
 
-- smtplib submits fixed synthetic MIME to real Postfix. Installed libmilter
-  invokes the production intake callbacks over its Unix protocol, and real
-  Postfix pipe processes invoke the unchanged delivery adapter/Perl helper.
+- smtplib submits fixed synthetic MIME to real Postfix. The Perl Milter
+  receives intake callbacks over a Unix socket, and real Postfix pipe processes
+  exercise the delivery adapter and Perl Store helper.
 - Duplicate sender token headers are removed; folded headers, leading tabs,
   sender Received fields, dot transparency and base64 binary MIME retain exact
   bytes at the documented Milter callback boundary.

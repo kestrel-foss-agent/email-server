@@ -62,7 +62,7 @@ trusted path or explicitly be treated as a new delivery. Never recover a token
 from sender-controlled headers. A missing or unprovable binding must defer
 without calling Store or acknowledging custody.
 
-The local prototype now persists independent tokens through a libmilter intake
+The local prototype now persists independent tokens through a Perl Milter intake
 and verifies their immutable bindings before Store delivery. Its documented
 byte boundary and restricted ingress topology are essential. Its isolated
 real-engine checks have passed; administrative requeue remains unsupported and

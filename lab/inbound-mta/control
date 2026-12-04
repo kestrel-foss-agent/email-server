@@ -18,6 +18,7 @@ PG_BIN=/usr/lib/postgresql/15/bin
 PG_DATA=/lab/postgres/data
 PG_SOCKET=/lab/postgres/socket
 PYTHON=/lab/venv/bin/python
+PERL=$(command -v perl)
 MILTER_PID=/lab/milter/intake.pid
 
 wait_port() {
@@ -51,7 +52,7 @@ stop_milter() {
     # Pin the PID with a pidfd, then require the service UID and exact argv.
     # Never trust the service-owned pidfile alone or signal a reused PID.
     timeout --kill-after=2s 10s "$PYTHON" - "$MILTER_PID" "$(id -u intake)" \
-      "$PYTHON" /src/lab/inbound-mta/intake.py serve \
+      "$PERL" /src/lab/inbound-mta/intake.pl serve \
       /lab/intake/ledger.sqlite /lab/milter/intake.sock \
       alice@reference.invalid bob@reference.invalid <<'STOP_MILTER' || return $?
 import os
@@ -138,7 +139,7 @@ import time
 postfix_uid, daemon_dir = sys.argv[1:]
 wrapper = '/src/lab/inbound-mta/pipe-delivery'
 helper = '/src/lab/inbound-mta/store-delivery.pl'
-intake = '/src/lab/inbound-mta/intake.py'
+intake = '/src/lab/inbound-mta/intake.pl'
 deadline = time.monotonic() + 35
 while True:
     listing = subprocess.run(['ps', '-eo', 'euid=,stat=,comm=,args='],
@@ -249,7 +250,7 @@ reset_lab() {
   done
   rm -rf -- /lab/intake /lab/postgres
   install -d -o intake -g intake -m 700 /lab/intake /lab/intake/faults
-  timeout 10 runuser -u intake -- "$PYTHON" lab/inbound-mta/intake.py init /lab/intake/ledger.sqlite
+  timeout 10 runuser -u intake -- "$PERL" lab/inbound-mta/intake.pl init /lab/intake/ledger.sqlite
   case "$engine" in
     sqlite)
       printf '%s\n' '{"engine":"sqlite","path":"/lab/intake/store.sqlite"}' > /lab/intake/store.json
@@ -276,10 +277,10 @@ case "$1" in
     # Refuse accidental double-start; stop/restart must be explicit.
     [[ ! -e $MILTER_PID && ! -e /lab/milter/intake.sock ]] || exit 2
     # The pidfile directory is writable after --chuid; stopping also matches
-    # both uid and Python executable, never a service-owned pidfile alone.
+    # both uid and Perl executable, never a service-owned pidfile alone.
     timeout --kill-after=2s 10s start-stop-daemon --start --background --no-close --make-pidfile \
       --pidfile "$MILTER_PID" --chuid intake:intake --umask 007 \
-      --startas "$PYTHON" -- /src/lab/inbound-mta/intake.py serve \
+      --startas "$PERL" -- /src/lab/inbound-mta/intake.pl serve \
       /lab/intake/ledger.sqlite /lab/milter/intake.sock \
       alice@reference.invalid bob@reference.invalid </dev/null >>/lab/services.log 2>&1
     ready=0
@@ -330,7 +331,7 @@ case "$1" in
     perl -V:version
     [[ $(id -u intake) != "$(id -u postfix)" && $(id -u intake) != "$(id -u postgres)" ]]
     [[ $(postconf -h mail_owner) == postfix ]]
-    "$PYTHON" -c 'import Milter, sqlite3'
+    "$PERL" -MOvernet::Adapter::Postfix::Intake -e 1
     perl -MDBD::Pg -MDBD::SQLite -MOvernet::Mail::Store -e 1
     timeout 10 postfix check
     for engine in sqlite postgres; do

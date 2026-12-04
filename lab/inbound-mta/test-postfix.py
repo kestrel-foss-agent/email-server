@@ -2,7 +2,7 @@
 """Fail-closed real inbound assertions, ONLY in the disposable Docker lab.
 
 No protocol replies are mocked. smtplib speaks SMTP, Postfix owns the queue and
-pipe process, libmilter invokes the intake, and the actual Perl Store commits.
+pipe process, Postfix invokes the Perl Milter intake, and the actual Perl Store commits.
 The pipe wrapper's explicit before/after/alter fault switches are test seams,
 not actual power failure or lost SMTP-250 simulation.
 """
