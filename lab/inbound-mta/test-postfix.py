@@ -101,6 +101,16 @@ def queued_as(identifier, recipients):
     return sorted(r['address'] for r in rows[identifier]['recipients']) == sorted(recipients)
 
 
+def requeue_replacement(rows, original_id):
+    new_ids = set(rows) - {original_id}
+    if len(new_ids) > 1:
+        raise AssertionError('Requeue created unexpected extra queue IDs')
+    # postqueue scans non-atomically. During pickup it may report the old
+    # entry alongside its single replacement. Wait for the old one to vanish;
+    # a persistent pair times out, and distinct replacement IDs fail at once.
+    return rows if new_ids and original_id not in rows else None
+
+
 def empty_queue():
     return not queue_rows()
 
@@ -342,12 +352,8 @@ def main():
     control('postfix-stop')
     control('queue-requeue', qid)
     control('postfix-start')
-    def requeued():
-        rows = queue_rows()
-        if len(rows) > 1:
-            raise AssertionError('Requeue created unexpected extra queue IDs')
-        return rows if len(rows) == 1 and qid not in rows else None
-    replacement = await_value('administrative requeue changes queue ID', requeued)
+    replacement = await_value('administrative requeue leaves exactly one replacement queue ID',
+                              lambda: requeue_replacement(queue_rows(), qid))
     replacement_id = next(iter(replacement))
     check(ledger_rows() == held_ledger, 'administrative requeue does not mint another intake identity')
     start = len(events())
