@@ -2,15 +2,16 @@
 FROM perl:5.40.1-bookworm
 ENV DEBIAN_FRONTEND=noninteractive
 # Prevent package installation from starting services during the networked build.
+# Use Bookworm's CMake for the transitive libsecp256k1 build, like the inbound lab.
 RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d \
  && rm -f /etc/apt/sources.list.d/debian.sources \
  && printf 'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20260901T000000Z bookworm main\ndeb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20260901T000000Z bookworm-security main\n' > /etc/apt/sources.list \
  && apt-get update && apt-get install -y --no-install-recommends \
-    postfix dovecot-imapd dovecot-lmtpd libgmp-dev libpq-dev iproute2 \
+    postfix dovecot-imapd dovecot-lmtpd libgmp-dev libpq-dev iproute2 cmake \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . /src
-RUN cpanm --installdeps . && cpanm Mail::IMAPClient@3.43 \
+RUN cmake --version && cpanm --installdeps . && cpanm Mail::IMAPClient@3.43 \
  && groupadd -g 5000 reference-mail && useradd -u 5000 -g 5000 -M reference-mail \
  && mkdir -p /var/lib/reference-mail/alice /var/lib/reference-mail/blind \
  && chown -R 5000:5000 /var/lib/reference-mail \
