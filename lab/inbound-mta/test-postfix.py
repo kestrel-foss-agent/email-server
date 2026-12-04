@@ -101,14 +101,25 @@ def queued_as(identifier, recipients):
     return sorted(r['address'] for r in rows[identifier]['recipients']) == sorted(recipients)
 
 
-def requeue_replacement(rows, original_id):
-    new_ids = set(rows) - {original_id}
-    if len(new_ids) > 1:
-        raise AssertionError('Requeue created unexpected extra queue IDs')
-    # postqueue scans non-atomically. During pickup it may report the old
-    # entry alongside its single replacement. Wait for the old one to vanish;
-    # a persistent pair times out, and distinct replacement IDs fail at once.
-    return rows if new_ids and original_id not in rows else None
+class RequeueObservation:
+    """Track the one replacement across non-atomic postqueue scans."""
+
+    def __init__(self, original_id):
+        self.original_id = original_id
+        self.replacement_id = None
+
+    def observe(self, rows):
+        new_ids = set(rows) - {self.original_id}
+        if len(new_ids) > 1:
+            raise AssertionError('Requeue created unexpected extra queue IDs')
+        if new_ids:
+            replacement = next(iter(new_ids))
+            if self.replacement_id is not None and replacement != self.replacement_id:
+                raise AssertionError('Requeue replacement ID changed between scans')
+            self.replacement_id = replacement
+        # A partially scanned old/new pair is normal, but cannot complete
+        # the check. Empty or original-only scans do not clear prior evidence.
+        return rows if new_ids and self.original_id not in rows else None
 
 
 def empty_queue():
@@ -228,7 +239,12 @@ def main():
     check(first['idempotency_key'] == token and int(first['received_at']) == received_at,
           'Store receipt retains trusted token and original intake timestamp')
     control('postfix-stop')
+    crash = control('milter-crash')
+    check(b'Supervisor exited; prefork workers still hold the listener lock' in crash,
+          'real supervisor crash leaves prefork workers holding the listener lock')
     control('milter-stop')
+    check(not Path('/lab/milter/intake.sock').exists(),
+          'controller clears socket only after recovering the listener lock')
     # Quiescence precedes the cursor: an old child finishing during shutdown
     # must not satisfy the assertion that a new retry ran after restart.
     before_restart = len(events())
@@ -352,8 +368,9 @@ def main():
     control('postfix-stop')
     control('queue-requeue', qid)
     control('postfix-start')
+    observed_requeue = RequeueObservation(qid)
     replacement = await_value('administrative requeue leaves exactly one replacement queue ID',
-                              lambda: requeue_replacement(queue_rows(), qid))
+                              lambda: observed_requeue.observe(queue_rows()))
     replacement_id = next(iter(replacement))
     check(ledger_rows() == held_ledger, 'administrative requeue does not mint another intake identity')
     start = len(events())

@@ -123,6 +123,10 @@ The [separate disposable inbound lab](real-postfix.md) has passed actual
 Postfix/Milter/pipe assertions for SQLite and PostgreSQL using the existing
 real-MTA lab's isolation pattern. Its linked CI evidence covers ordinary retry,
 restart, partial recipients, lost Store acknowledgements and fail-closed probes.
+The restart case stops Postfix, terminates the lab Milter supervisor without
+its shutdown handler, and checks that the controller reclaims the listener
+before retrying the existing queue. The controller does not remove the socket
+while any process still holds its persistent listener lock.
 Local component fixtures alone do not establish these real-engine results.
 
 ## Local verification
@@ -153,7 +157,9 @@ retry, changed queue ID, unchanged replay UIDs, a new byte-identical intake,
 independent recipient mailboxes and readback after reconnect.
 
 The component checks exercise durable SQLite intake and real Store calls, plus
-callback behavior through the installed library. They are not proof of Postfix queue,
+callback behavior through the installed library. They also cover a partial
+pipe write that must defer before calling Store, and insist on one stable
+replacement queue ID across requeue scans. They are not proof of Postfix queue,
 master or pipe exit mapping. A multi-user isolated VM or container is required
 for the full Postfix checks; installation of a Docker client alone
 cannot provide the missing privilege boundary.

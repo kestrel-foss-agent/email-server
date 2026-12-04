@@ -46,62 +46,19 @@ assert_listeners() {
   fi
 }
 
-stop_milter() {
-  if [[ -f $MILTER_PID ]]; then
-    # /proc/PID/exe needs ptrace access across UIDs even for container root.
-    # Pin the PID with a pidfd, then require the service UID and exact argv.
-    # Never trust the service-owned pidfile alone or signal a reused PID.
-    timeout --kill-after=2s 10s "$PYTHON" - "$MILTER_PID" "$(id -u intake)" \
-      "$PERL" /src/lab/inbound-mta/intake.pl serve \
-      /lab/intake/ledger.sqlite /lab/milter/intake.sock \
-      alice@reference.invalid bob@reference.invalid <<'STOP_MILTER' || return $?
-import os
-from pathlib import Path
-import select
-import signal
-import sys
+milter_lifecycle() {
+  # Use the dedicated intake UID to inspect the inherited listener FD without
+  # granting extra container capabilities. The helper pins each process with
+  # a pidfd and uses the same lock as the adapter when removing the socket.
+  timeout --kill-after=2s 10s runuser -u intake -- env OVERNET_INBOUND_MTA_LAB=1 \
+    "$PYTHON" /src/lab/inbound-mta/milter-lifecycle.py "$1" \
+    "$PERL" /src/lab/inbound-mta/intake.pl serve \
+    /lab/intake/ledger.sqlite /lab/milter/intake.sock \
+    alice@reference.invalid bob@reference.invalid
+}
 
-pidfile, uid, *expected = sys.argv[1:]
-pid_text = Path(pidfile).read_text().strip()
-if not pid_text.isascii() or not pid_text.isdecimal() or int(pid_text) <= 1:
-    raise SystemExit('Invalid Milter pidfile')
-pid = int(pid_text)
-try:
-    handle = os.pidfd_open(pid)
-except ProcessLookupError:
-    sys.exit(0)
-try:
-    poller = select.poll()
-    poller.register(handle, select.POLLIN)
-    if poller.poll(0):
-        sys.exit(0)
-    try:
-        status = Path(f'/proc/{pid}/status').read_text()
-        actual_uid = next(line.split()[1:] for line in status.splitlines()
-                          if line.startswith('Uid:'))
-        command = Path(f'/proc/{pid}/cmdline').read_bytes().split(b'\0')[:-1]
-    except FileNotFoundError:
-        if poller.poll(0):
-            sys.exit(0)
-        raise
-    if poller.poll(0):
-        sys.exit(0)
-    if actual_uid != [uid] * 4 or command != [os.fsencode(arg) for arg in expected]:
-        raise SystemExit('Refusing to stop PID that is not the expected intake Milter')
-    for sig, milliseconds in ((signal.SIGTERM, 5000), (signal.SIGKILL, 2000)):
-        try:
-            signal.pidfd_send_signal(handle, sig)
-        except ProcessLookupError:
-            break
-        if poller.poll(milliseconds):
-            break
-    else:
-        raise SystemExit('Milter did not stop within bounded deadline')
-finally:
-    os.close(handle)
-STOP_MILTER
-  fi
-  rm -f "$MILTER_PID" /lab/milter/intake.sock
+stop_milter() {
+  milter_lifecycle stop
 }
 
 stop_postgres() {
@@ -294,6 +251,7 @@ case "$1" in
     assert_listeners
     ;;
   milter-stop) [[ $# == 1 ]] || exit 2; stop_milter ;;
+  milter-crash) [[ $# == 1 ]] || exit 2; milter_lifecycle crash ;;
   postfix-start)
     [[ $# == 1 ]] || exit 2
     timeout 10 postfix check >>/lab/services.log 2>&1
@@ -342,7 +300,7 @@ case "$1" in
     done
     ;;
   *)
-    echo 'Usage: control check|reset sqlite|postgres|stop|milter-start|milter-stop|postfix-start|postfix-stop|postfix-flush|postgres-start|postgres-stop|queue-json|queue-requeue ID' >&2
+    echo 'Usage: control check|reset sqlite|postgres|stop|milter-start|milter-stop|milter-crash|postfix-start|postfix-stop|postfix-flush|postgres-start|postgres-stop|queue-json|queue-requeue ID' >&2
     exit 2
     ;;
 esac

@@ -9,6 +9,7 @@ import fcntl
 import hashlib
 import json
 import os
+import selectors
 from pathlib import Path
 import sys
 import time
@@ -16,6 +17,25 @@ import subprocess
 
 HERE = Path(__file__).resolve().parent
 MAX_QUEUE_BYTES = 65536 + 16384
+INPUT_TIMEOUT = 15
+
+
+def read_queue_input(fd, timeout):
+    """Read one bounded queue file with a single deadline, not per chunk."""
+    deadline = time.monotonic() + timeout
+    raw = bytearray()
+    with selectors.PollSelector() as selector:
+        selector.register(fd, selectors.EVENT_READ)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not selector.select(remaining):
+                raise TimeoutError('Postfix queue input deadline')
+            chunk = os.read(fd, min(65536, MAX_QUEUE_BYTES + 1 - len(raw)))
+            if not chunk:
+                return bytes(raw)
+            raw.extend(chunk)
+            if len(raw) > MAX_QUEUE_BYTES:
+                raise ValueError('Postfix queue input exceeds size limit')
 
 def invoke(script, args, raw):
     return subprocess.run(['perl', str(HERE / script), *args], input=raw,
@@ -78,9 +98,7 @@ def main():
     # use their configured Perl runtime and must not mutate their caller's PATH.
     os.environ['PATH'] = '/usr/local/bin:/usr/bin:/bin'
     try:
-        raw = sys.stdin.buffer.read(MAX_QUEUE_BYTES + 1)
-        if len(raw) > MAX_QUEUE_BYTES:
-            return 75
+        raw = read_queue_input(sys.stdin.fileno(), INPUT_TIMEOUT)
         return attempt(Path('/lab/intake'), sys.argv[1], raw)
     except Exception:
         return 75

@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Local SQLite tests of the lab fault seam; no Postfix or Milter wire claim."""
 import hashlib
-import io
 import importlib.machinery
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -58,14 +60,54 @@ class PipeWrapperTests(unittest.TestCase):
             self.assertEqual((base, address, raw), (Path('/lab/intake'), A, self.raw))
             return 0
 
-        with mock.patch.dict(pipe.os.environ, {'PATH': '/usr/bin:/bin',
-                                              'OVERNET_INBOUND_MTA_LAB': '1'}), \
+        with tempfile.TemporaryFile() as stdin, \
+                mock.patch.dict(pipe.os.environ, {'PATH': '/usr/bin:/bin',
+                                                  'OVERNET_INBOUND_MTA_LAB': '1'}), \
                 mock.patch.object(pipe.sys, 'argv', ['pipe-delivery', A]), \
                 mock.patch.object(pipe.Path, 'is_file', return_value=True), \
-                mock.patch.object(pipe.sys, 'stdin', mock.Mock(buffer=io.BytesIO(self.raw))), \
+                mock.patch.object(pipe.sys, 'stdin', stdin), \
                 mock.patch.object(pipe, 'attempt', side_effect=observe_attempt) as attempt:
+            stdin.write(self.raw)
+            stdin.seek(0)
             self.assertEqual(pipe.main(), 0)
             attempt.assert_called_once()
+
+    def test_partial_stdin_defers_before_store(self):
+        reader, writer = os.pipe()
+        with os.fdopen(writer, 'wb', buffering=0) as producer:
+            producer.write(b'partial message')
+            # Close eventually even if the deadline regresses; don't hang CI.
+            watchdog = threading.Timer(2, producer.close)
+            watchdog.start()
+            try:
+                with os.fdopen(reader, 'rb') as stdin, \
+                        mock.patch.dict(pipe.os.environ, {'OVERNET_INBOUND_MTA_LAB': '1'}), \
+                        mock.patch.object(pipe.sys, 'argv', ['pipe-delivery', A]), \
+                        mock.patch.object(pipe.Path, 'is_file', return_value=True), \
+                        mock.patch.object(pipe.sys, 'stdin', stdin), \
+                        mock.patch.object(pipe, 'attempt') as attempt, \
+                        mock.patch.object(pipe, 'INPUT_TIMEOUT', 0.1):
+                    started = time.monotonic()
+                    self.assertEqual(pipe.main(), 75)
+                    self.assertGreaterEqual(time.monotonic() - started, 0.08)
+                    self.assertLess(time.monotonic() - started, 2)
+                    attempt.assert_not_called()
+            finally:
+                watchdog.cancel()
+                watchdog.join()
+        self.assertEqual(self.rows(), [])
+
+    def test_queue_reader_enforces_exact_maximum(self):
+        with tempfile.TemporaryFile() as stdin:
+            content = b'x' * pipe.MAX_QUEUE_BYTES
+            stdin.write(content)
+            stdin.seek(0)
+            self.assertEqual(pipe.read_queue_input(stdin.fileno(), 1), content)
+            stdin.seek(0, os.SEEK_END)
+            stdin.write(b'x')
+            stdin.seek(0)
+            with self.assertRaisesRegex(ValueError, 'exceeds size'):
+                pipe.read_queue_input(stdin.fileno(), 1)
 
     def test_imported_attempt_preserves_runner_path(self):
         before = pipe.os.environ.get('PATH')
@@ -149,6 +191,28 @@ class QueueObservationTests(unittest.TestCase):
 
     def test_different_ids_never_deduplicate(self):
         self.assertEqual(len(self.observe([self.row(), self.row('ABC2')])), 2)
+
+    def test_requeue_allows_only_same_replacement_across_polls(self):
+        original = {'old': self.row('old')}
+        a = {'A': self.row('A')}
+        observer = lab.RequeueObservation('old')
+        self.assertIsNone(observer.observe(original))
+        self.assertIsNone(observer.observe({**original, **a}))
+        self.assertIsNone(observer.observe({}))
+        self.assertIsNone(observer.observe(original))
+        self.assertEqual(observer.observe(a), a)
+
+    def test_requeue_different_later_replacement_fails(self):
+        observer = lab.RequeueObservation('old')
+        self.assertIsNone(observer.observe({'old': self.row('old'), 'A': self.row('A')}))
+        self.assertIsNone(observer.observe({}))
+        with self.assertRaisesRegex(AssertionError, 'ID changed'):
+            observer.observe({'B': self.row('B')})
+
+    def test_requeue_two_replacements_in_one_scan_fail(self):
+        observer = lab.RequeueObservation('old')
+        with self.assertRaisesRegex(AssertionError, 'extra queue IDs'):
+            observer.observe({'old': self.row('old'), 'A': self.row('A'), 'B': self.row('B')})
 
     def test_incomplete_scan_cannot_finish_before_store_receipt(self):
         with mock.patch.object(lab, 'snapshot', return_value={'mailboxes': {}}), \
