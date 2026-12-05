@@ -10,11 +10,13 @@ import argparse
 import base64
 from email import policy
 from email.parser import BytesParser
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import select
 import smtplib
 import sqlite3
 import subprocess
@@ -211,6 +213,57 @@ def check_entries(state, counts, expected):
             check(row['content_sha256'] == hashlib.sha256(message).hexdigest(), 'Store content hash matches octets')
 
 
+def check_stop_during_milter_start():
+    """Block the real Perl adapter before it acquires its listener lock."""
+    socket_path = Path('/lab/milter/intake.sock')
+    pidfile = socket_path.with_suffix('.pid')
+    poll = select.poll()
+    pidfd = None
+    db = sqlite3.connect(BASE / 'ledger.sqlite', isolation_level=None)
+    try:
+        db.execute('BEGIN EXCLUSIVE')
+        with subprocess.Popen(['/lab/control', 'milter-start'],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as start:
+            try:
+                def registered():
+                    if start.poll() is not None:
+                        raise AssertionError('Milter start exited before registration')
+                    try:
+                        pid = int(pidfile.read_text())
+                        argv = (Path('/proc') / str(pid) / 'cmdline').read_bytes().split(b'\0')
+                    except (FileNotFoundError, ValueError):
+                        return None
+                    if argv[1:5] == [b'/src/lab/inbound-mta/intake.pl', b'serve',
+                                     os.fsencode(BASE / 'ledger.sqlite'), os.fsencode(socket_path)]:
+                        return pid
+                    return None
+
+                pid = await_value('actual Milter registered before listener acquisition', registered, timeout=5)
+                pidfd = os.pidfd_open(pid)
+                poll.register(pidfd, select.POLLIN)
+                with Path(str(socket_path) + '.lock').open('rb') as listener_lock:
+                    fcntl.flock(listener_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                check(not socket_path.exists() and not poll.poll(0),
+                      'SQLite blocks the registered Milter before listener startup')
+                control('milter-stop')
+                # Observe exit before releasing SQLite: no future bind can race our assertion.
+                stopped = bool(poll.poll(0))
+                db.rollback()
+                check(stopped, 'stop waits for the pre-listener supervisor to exit')
+                check(start.wait(timeout=5) != 0 and not pidfile.exists() and not socket_path.exists(),
+                      'releasing SQLite after stop leaves no Milter socket or pidfile')
+            finally:
+                db.rollback()
+                if start.poll() is None:
+                    control('milter-stop')
+                    start.wait(timeout=15)
+    finally:
+        if pidfd is not None:
+            os.close(pidfd)
+        db.close()
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--engine', choices=('sqlite', 'postgres'), required=True)
@@ -221,6 +274,7 @@ def main():
     check(json.loads(CONFIG.read_text())['engine'] == args.engine, 'explicit Store engine matches isolated setup')
     fixture('provision', A, 'alice')  # Bob is accepted by Postfix but absent in Store.
     fault('after-alice')
+    check_stop_during_milter_start()
     control('milter-start')
     control('postfix-start')
     check(empty_queue(), 'fresh synthetic queue is empty')

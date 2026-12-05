@@ -1,11 +1,13 @@
-"""Manage only processes holding the disposable lab's Perl Milter lock."""
+"""Manage the disposable lab’s Perl Milter supervisor and lock holders."""
 
+from contextlib import contextmanager
 import fcntl
 import os
 from pathlib import Path
 import select
 import signal
 import stat
+import subprocess
 import sys
 import time
 
@@ -24,8 +26,8 @@ def exited(handle, milliseconds=0):
     return bool(poll.poll(milliseconds))
 
 
-def verified_holder(pid, uid, expected, lock_stat):
-    """Return a pidfd for the exact intake command with this lock open."""
+def verified_process(pid, uid, expected, lock_stat=None):
+    """Pin the exact intake process, requiring the listener inode for workers."""
     try:
         handle = os.pidfd_open(pid)
     except ProcessLookupError:
@@ -39,20 +41,23 @@ def verified_holder(pid, uid, expected, lock_stat):
             return None
         if (proc / 'cmdline').read_bytes() != expected:
             return None
-        for entry in (proc / 'fd').iterdir():
-            try:
-                opened = entry.stat()
-            except FileNotFoundError:
-                continue
-            if (opened.st_dev, opened.st_ino) == (lock_stat.st_dev, lock_stat.st_ino):
-                keep = not exited(handle)
-                return handle if keep else None
+        if lock_stat is not None:
+            for entry in (proc / 'fd').iterdir():
+                try:
+                    opened = entry.stat()
+                except FileNotFoundError:
+                    continue
+                if (opened.st_dev, opened.st_ino) == (lock_stat.st_dev, lock_stat.st_ino):
+                    break
+            else:
+                return None
+        keep = not exited(handle)
+        return handle if keep else None
     except (FileNotFoundError, ProcessLookupError):
         return None
     finally:
         if not keep:
             os.close(handle)
-    return None
 
 
 def send(handle, sig):
@@ -62,14 +67,19 @@ def send(handle, sig):
         pass
 
 
-def supervisor_handle(pidfile, uid, expected, lock_stat):
+def supervisor_pid(pidfile):
     try:
         pid_text = pidfile.read_text().strip()
     except FileNotFoundError:
         return None
     if not pid_text.isascii() or not pid_text.isdecimal() or not 1 < int(pid_text):
         raise RuntimeError('Invalid Milter pidfile')
-    return verified_holder(int(pid_text), uid, expected, lock_stat)
+    return int(pid_text)
+
+
+def supervisor_handle(pidfile, uid, expected, lock_stat=None):
+    pid = supervisor_pid(pidfile)
+    return None if pid is None else verified_process(pid, uid, expected, lock_stat)
 
 
 def holders(uid, expected, lock_stat):
@@ -77,7 +87,7 @@ def holders(uid, expected, lock_stat):
     try:
         for child in Path('/proc').iterdir():
             if child.name.isascii() and child.name.isdecimal() and int(child.name) > 1:
-                handle = verified_holder(int(child.name), uid, expected, lock_stat)
+                handle = verified_process(int(child.name), uid, expected, lock_stat)
                 if handle is not None:
                     handles.append(handle)
         return handles
@@ -89,18 +99,19 @@ def holders(uid, expected, lock_stat):
 
 def stop_listener(lock, pidfile, socket_path, uid, expected):
     lock_stat = os.fstat(lock)
+    # Before SQLite opens the listener there is no lock holder, but the
+    # registered supervisor is already live and could bind after cleanup.
+    supervisor = supervisor_handle(pidfile, uid, expected)
+    if supervisor is not None:
+        try:
+            send(supervisor, signal.SIGTERM)
+            if not exited(supervisor, 2000):
+                send(supervisor, signal.SIGKILL)
+                if not exited(supervisor, 1000):
+                    raise RuntimeError('Milter supervisor did not stop')
+        finally:
+            os.close(supervisor)
     if not try_lock(lock):
-        # Stop the supervisor first so it does not respawn workers.
-        supervisor = supervisor_handle(pidfile, uid, expected, lock_stat)
-        if supervisor is not None:
-            try:
-                send(supervisor, signal.SIGTERM)
-                if not exited(supervisor, 2000):
-                    send(supervisor, signal.SIGKILL)
-                    if not exited(supervisor, 1000):
-                        raise RuntimeError('Milter supervisor did not stop')
-            finally:
-                os.close(supervisor)
         started = time.monotonic()
         while not try_lock(lock):
             elapsed = time.monotonic() - started
@@ -129,6 +140,58 @@ def stop_listener(lock, pidfile, socket_path, uid, expected):
             raise RuntimeError('Milter path is not a socket')
         socket_path.unlink()
     pidfile.unlink(missing_ok=True)
+
+
+@contextmanager
+def controller_lock(socket_path):
+    # Serialize launch/registration with stop without holding this lock
+    # during readiness polling. The listener has its own separate lock.
+    fd = os.open(str(socket_path) + '.control', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise RuntimeError('Milter controller lock is not a regular file')
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def start_listener(lock, pidfile, socket_path, uid, expected, command):
+    with controller_lock(socket_path):
+        if pidfile.exists() or socket_path.exists():
+            raise RuntimeError('Stop the existing Milter before starting another')
+        # Popen returns only after exec succeeds. Never publish a PID whose
+        # command is still the launcher, and don't let stop see half a launch.
+        with pidfile.open('x') as pid_handle:
+            child = None
+            try:
+                child = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                                         start_new_session=True, umask=0o007)
+                pid_handle.write(f'{child.pid}\n')
+                pid_handle.flush()
+            except BaseException:
+                if child is not None:
+                    child.kill()
+                    child.wait()
+                pidfile.unlink()
+                raise
+
+    deadline = time.monotonic() + 10
+    while True:
+        with controller_lock(socket_path):
+            if supervisor_pid(pidfile) != child.pid:
+                raise RuntimeError('Milter startup was stopped')
+            if child.poll() is not None or time.monotonic() >= deadline:
+                # Hold the registration lock and clean only this attempt.
+                stop_listener(lock, pidfile, socket_path, uid, expected)
+                raise RuntimeError('Milter socket did not become ready')
+            if socket_path.is_socket():
+                # The image's setgid socket directory passes group postfix
+                # to this socket; the intake user owns and can chmod it.
+                socket_path.chmod(0o660)
+                return
+        time.sleep(.05)
+
 
 
 def crash_supervisor(lock, pidfile, uid, expected):
@@ -163,7 +226,7 @@ def main():
             or not Path('/.dockerenv').is_file() or not Path('/lab/versions.txt').is_file()):
         return 2
     action, *command = sys.argv[1:]
-    if action not in ('stop', 'crash') or len(command) != 7:
+    if action not in ('start', 'stop', 'crash') or len(command) != 7:
         return 2
     if command[3:5] != ['/lab/intake/ledger.sqlite', '/lab/milter/intake.sock']:
         return 2
@@ -174,10 +237,14 @@ def main():
     try:
         if not stat.S_ISREG(os.fstat(lock).st_mode):
             raise RuntimeError('Milter lock is not a regular file')
-        if action == 'crash':
-            crash_supervisor(lock, pidfile, os.getuid(), expected)
+        if action == 'start':
+            start_listener(lock, pidfile, socket_path, os.getuid(), expected, command)
         else:
-            stop_listener(lock, pidfile, socket_path, os.getuid(), expected)
+            with controller_lock(socket_path):
+                if action == 'crash':
+                    crash_supervisor(lock, pidfile, os.getuid(), expected)
+                else:
+                    stop_listener(lock, pidfile, socket_path, os.getuid(), expected)
         return 0
     finally:
         os.close(lock)

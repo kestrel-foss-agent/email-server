@@ -3,7 +3,7 @@ set -euo pipefail
 # Never operate on host services or host data. Every command is confined to the
 # disposable Docker runtime and its network-none namespace.
 [[ ${OVERNET_INBOUND_MTA_LAB:-} == 1 && -f /lab/versions.txt && -f /.dockerenv && $EUID == 0 ]] || exit 2
-for tool in ip ss awk grep timeout runuser start-stop-daemon postfix postconf postqueue postsuper install find ps; do
+for tool in ip ss awk grep timeout runuser postfix postconf postqueue postsuper install find ps; do
   command -v "$tool" >/dev/null || { echo "Missing required lab dependency: $tool" >&2; exit 2; }
 done
 routes=$(ip route show) || exit 2
@@ -19,7 +19,6 @@ PG_DATA=/lab/postgres/data
 PG_SOCKET=/lab/postgres/socket
 PYTHON=/lab/venv/bin/python
 PERL=$(command -v perl)
-MILTER_PID=/lab/milter/intake.pid
 
 wait_port() {
   local port=$1 state=$2 attempt listeners
@@ -50,7 +49,7 @@ milter_lifecycle() {
   # Use the dedicated intake UID to inspect the inherited listener FD without
   # granting extra container capabilities. The helper pins each process with
   # a pidfd and uses the same lock as the adapter when removing the socket.
-  timeout --kill-after=2s 10s runuser -u intake -- env OVERNET_INBOUND_MTA_LAB=1 \
+  timeout --kill-after=2s 20s runuser -u intake -- env OVERNET_INBOUND_MTA_LAB=1 \
     "$PYTHON" /src/lab/inbound-mta/milter-lifecycle.py "$1" \
     "$PERL" /src/lab/inbound-mta/intake.pl serve \
     /lab/intake/ledger.sqlite /lab/milter/intake.sock \
@@ -231,23 +230,7 @@ case "$1" in
     ;;
   milter-start)
     [[ $# == 1 && -f /lab/intake/ledger.sqlite && -f /lab/intake/store.json ]] || exit 2
-    # Refuse accidental double-start; stop/restart must be explicit.
-    [[ ! -e $MILTER_PID && ! -e /lab/milter/intake.sock ]] || exit 2
-    # The pidfile directory is writable after --chuid; stopping also matches
-    # both uid and Perl executable, never a service-owned pidfile alone.
-    timeout --kill-after=2s 10s start-stop-daemon --start --background --no-close --make-pidfile \
-      --pidfile "$MILTER_PID" --chuid intake:intake --umask 007 \
-      --startas "$PERL" -- /src/lab/inbound-mta/intake.pl serve \
-      /lab/intake/ledger.sqlite /lab/milter/intake.sock \
-      alice@reference.invalid bob@reference.invalid </dev/null >>/lab/services.log 2>&1
-    ready=0
-    for ((attempt=0; attempt<100; attempt++)); do
-      if [[ -S /lab/milter/intake.sock ]]; then ready=1; break; fi
-      sleep .1
-    done
-    [[ $ready == 1 ]] || { echo 'Milter socket did not become ready' >&2; stop_milter; exit 1; }
-    chown intake:postfix /lab/milter/intake.sock
-    chmod 660 /lab/milter/intake.sock
+    milter_lifecycle start >>/lab/services.log 2>&1
     assert_listeners
     ;;
   milter-stop) [[ $# == 1 ]] || exit 2; stop_milter ;;
