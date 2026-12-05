@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Match coverage: Ubuntu 24.04 packages CMake 3 for Alien::cmake3.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
       postgres:
