@@ -42,7 +42,7 @@ jobs:
       - name: Install native CPAN prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake libgmp-dev libpq-dev
+          sudo apt-get install -y libgmp-dev libpq-dev cmake
           # Alien::cmake3 rejects CMake 4. Prefer the distro CMake without moving system Perl ahead of setup-perl.
           mkdir -p "$RUNNER_TEMP/overnet-cmake"
           ln -s /usr/bin/cmake "$RUNNER_TEMP/overnet-cmake/cmake"
