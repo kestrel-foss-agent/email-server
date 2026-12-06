@@ -7,8 +7,8 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbi
  && rm -f /etc/apt/sources.list.d/debian.sources \
  && printf 'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20260901T000000Z bookworm main\ndeb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20260901T000000Z bookworm-security main\n' > /etc/apt/sources.list \
  && apt-get update && apt-get install -y --no-install-recommends \
-    postfix postgresql-15 postgresql-client-15 python3-dev python3-venv \
-    libmilter-dev libgmp-dev libpq-dev build-essential iproute2 util-linux procps cmake \
+    postfix postgresql-15 postgresql-client-15 python3-venv \
+    libgmp-dev libpq-dev build-essential iproute2 util-linux procps cmake \
     pkg-config libssl-dev libpcre2-dev zlib1g-dev \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
@@ -23,11 +23,11 @@ COPY lib/Overnet/Mail.pm lib/Overnet/Mail.pm
 RUN cmake --version && cpanm --verbose --installdeps .
 COPY --from=dovecot /lab/dovecot/runtime /lab/dovecot/runtime
 COPY . /src
+COPY --from=postfix_adapter / /opt/postfix-adapter
+RUN cpanm --notest /opt/postfix-adapter
 RUN lab/readonly-imap/build-plugin.sh /lab/dovecot/runtime /lab/imap-plugins \
  && mkdir -p /lab \
  && python3 -m venv /lab/venv \
- && /lab/venv/bin/pip install --require-hashes -r lab/inbound-mta/requirements.txt \
- && /lab/venv/bin/python -c 'import Milter, sqlite3' \
  && perl -MDBD::Pg -MDBD::SQLite -MOvernet::Mail::Store -Ilib -e 1 \
  && bash scripts/prepare-syscall-headers.sh /lab/syscall \
  && groupadd -g 5000 intake && useradd -u 5000 -g intake -M -s /usr/sbin/nologin intake \
@@ -38,8 +38,8 @@ RUN lab/readonly-imap/build-plugin.sh /lab/dovecot/runtime /lab/imap-plugins \
  && install -o root -g root -m 755 lab/inbound-mta/control /lab/control \
  && chmod 755 lab/inbound-mta/pipe-delivery \
  && install -d -o intake -g postfix -m 2750 /lab/milter \
- && dpkg-query -W postfix postgresql-15 postgresql-client-15 python3 libmilter1.0.1 > /lab/versions.txt \
- && /lab/venv/bin/pip freeze >> /lab/versions.txt \
+ && dpkg-query -W postfix postgresql-15 postgresql-client-15 python3 > /lab/versions.txt \
+ && perl -MSendmail::PMilter -e 'print "Sendmail::PMilter $Sendmail::PMilter::VERSION\n"' >> /lab/versions.txt \
  && perl -MDBD::Pg -MDBD::SQLite -e 'print "DBD::Pg $DBD::Pg::VERSION\nDBD::SQLite $DBD::SQLite::VERSION\n"' >> /lab/versions.txt
 ENV OVERNET_INBOUND_MTA_LAB=1
 ENV PERL5LIB=/lab/syscall:/src/lib

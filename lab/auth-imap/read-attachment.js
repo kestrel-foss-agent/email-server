@@ -1,6 +1,6 @@
 // Temporary test add-on. All account, MIME and download operations use Thunderbird APIs.
 async function save(file, filename) {
-  await browser.downloads.download({url: URL.createObjectURL(file), filename, saveAs: false});
+  return browser.downloads.download({url: URL.createObjectURL(file), filename, saveAs: false});
 }
 
 async function readAttachment() {
@@ -18,8 +18,20 @@ async function readAttachment() {
           throw new Error("Unexpected attachment");
         }
         const file = await browser.messages.getAttachmentFile(messages[0].id, part.partName);
-        await save(file, part.name);
-        return;
+        const id = await save(file, part.name);
+        // The download ID is returned before Thunderbird closes the file.
+        while (Date.now() < deadline) {
+          const [download] = await browser.downloads.search({id});
+          if (download?.state === "complete") {
+            await save(new Blob(["complete"]), "attachment-complete.txt");
+            return;
+          }
+          if (download?.state === "interrupted") {
+            throw new Error("Attachment download interrupted: " + download.error);
+          }
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        throw new Error("Timed out waiting for the attachment download to finish");
       }
     }
     await new Promise(resolve => setTimeout(resolve, 250));

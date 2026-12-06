@@ -9,6 +9,8 @@ from pathlib import Path
 import pwd
 import sys
 
+import intake_fixture as intake
+
 
 HERE = Path(__file__).resolve().parent
 
@@ -61,7 +63,6 @@ def main():
             case.tearDown()
         return
 
-    intake = load_module('intake_readback', HERE / 'intake.py')
     case.setUp()
     try:
         alice, bob = 'alice@example.test', 'bob@example.test'
@@ -69,12 +70,10 @@ def main():
         bob_config = case.new_config(mailbox='bob', shared=case.config)
         case.fixture('ensure', config=bob_config)
         case.fixture('route', config=bob_config, recipient=bob)
-        ledger = intake.Ledger.initialize(case.root / 'intake.sqlite')
+        ledger = intake.initialize(case.root / 'intake.sqlite')
         raw = harness.MULTIPART
-        token = ledger.issue(raw, [alice, bob], 1700000000)
-        queued = (b'Received: by synthetic.invalid id FIRST\r\n' +
-                  intake.TOKEN_HEADER.encode('ascii') + b': ' +
-                  token.encode('ascii') + b'\r\n' + raw)
+        token = intake.issue(ledger, raw, [alice, bob])
+        queued = intake.queue_bytes(token, raw, b'FIRST')
 
         intake.deliver(ledger, case.config, alice, queued)
         client = case.client(expected=1)
@@ -94,9 +93,8 @@ def main():
 
         # A separate, byte-identical intake is a distinct delivery. Read it
         # through a fresh standalone IMAP session against the same Store.
-        new_token = ledger.issue(raw, [alice], 1700000001)
-        new_queued = queued.replace(token.encode('ascii'),
-                                    new_token.encode('ascii'), 1)
+        new_token = intake.issue(ledger, raw, [alice], 1700000001)
+        new_queued = intake.queue_bytes(new_token, raw)
         intake.deliver(ledger, case.config, alice, new_queued)
         reconnected = case.client(expected=2)
         case.assertEqual(case.body(reconnected, 1), raw)

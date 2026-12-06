@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Match coverage: Ubuntu 24.04 packages CMake 3 for Alien::cmake3.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
       postgres:
@@ -38,8 +39,15 @@ jobs:
       - uses: shogo82148/actions-setup-perl@a99edab616eaa8a66bbc16363c77a83361e5f2ce # v1.44.3
         with:
           perl-version: ${{ matrix.perl }}
-      - name: Install native CPAN prerequisite
-        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libpq-dev
+      - name: Install native CPAN prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgmp-dev libpq-dev cmake
+          # Alien::cmake3 rejects CMake 4. Prefer the distro CMake without moving system Perl ahead of setup-perl.
+          mkdir -p "$RUNNER_TEMP/overnet-cmake"
+          ln -s /usr/bin/cmake "$RUNNER_TEMP/overnet-cmake/cmake"
+          /usr/bin/cmake --version | awk 'NR == 1 { ok = ($3 ~ /^3[.]/) } END { exit !ok }'
+          echo "$RUNNER_TEMP/overnet-cmake" >> "$GITHUB_PATH"
       - name: Prepare Linux orphan-test syscall definitions
         run: |
           bash scripts/prepare-syscall-headers.sh "$RUNNER_TEMP/overnet-syscall"

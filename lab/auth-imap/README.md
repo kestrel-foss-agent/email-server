@@ -6,7 +6,9 @@ Thunderbird then connects to Dovecot with TLS client authentication and uses its
 attachment API to read and save the file. The test checks the filename, subject,
 and every decoded byte for each account.
 
-Run the lab on a Linux Docker host from the repository root.
+Run the lab on a Linux Docker host with BuildKit from the repository root.
+Check out `overnet-perl` alongside this repository, or point
+`OVERNET_POSTFIX_ADAPTER_DIR` at its `adapter-postfix-perl` directory.
 
 ```sh
 bash scripts/auth-imap-lab.sh

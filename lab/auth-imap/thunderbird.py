@@ -72,13 +72,17 @@ with (home / 'thunderbird.log').open('wb') as log:
         Addons(session).install(str(addon), temp=True)
         deadline = time.monotonic() + 50
         target = downloads / (name + '.bin')
-        while not target.exists() and time.monotonic() < deadline:
+        complete = downloads / 'attachment-complete.txt'
+        while not complete.exists() and time.monotonic() < deadline:
             error = downloads / 'failure.txt'
             if error.exists():
                 raise AssertionError(error.read_text())
             time.sleep(.25)
+        assert complete.exists(), 'Thunderbird did not confirm the attachment download'
         expected = bytes(range(256))
-        assert target.read_bytes() == (expected if name == 'alice' else expected[::-1])
+        actual = target.read_bytes()
+        assert actual == (expected if name == 'alice' else expected[::-1]), (
+            f'Thunderbird saved {len(actual)} bytes but attachment content did not match')
         print('PASS Thunderbird saved ' + name + '.bin with all 256 original bytes', flush=True)
     finally:
         tb.terminate()

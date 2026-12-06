@@ -2,7 +2,7 @@
 """Fail-closed real inbound assertions, ONLY in the disposable Docker lab.
 
 No protocol replies are mocked. smtplib speaks SMTP, Postfix owns the queue and
-pipe process, libmilter invokes the intake, and the actual Perl Store commits.
+pipe process, Postfix invokes the Perl Milter intake, and the actual Perl Store commits.
 The pipe wrapper's explicit before/after/alter fault switches are test seams,
 not actual power failure or lost SMTP-250 simulation.
 """
@@ -10,11 +10,13 @@ import argparse
 import base64
 from email import policy
 from email.parser import BytesParser
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import select
 import smtplib
 import sqlite3
 import subprocess
@@ -99,6 +101,27 @@ def queued_as(identifier, recipients):
     if identifier not in rows:
         return False
     return sorted(r['address'] for r in rows[identifier]['recipients']) == sorted(recipients)
+
+
+class RequeueObservation:
+    """Track the one replacement across non-atomic postqueue scans."""
+
+    def __init__(self, original_id):
+        self.original_id = original_id
+        self.replacement_id = None
+
+    def observe(self, rows):
+        new_ids = set(rows) - {self.original_id}
+        if len(new_ids) > 1:
+            raise AssertionError('Requeue created unexpected extra queue IDs')
+        if new_ids:
+            replacement = next(iter(new_ids))
+            if self.replacement_id is not None and replacement != self.replacement_id:
+                raise AssertionError('Requeue replacement ID changed between scans')
+            self.replacement_id = replacement
+        # A partially scanned old/new pair is normal, but cannot complete
+        # the check. Empty or original-only scans do not clear prior evidence.
+        return rows if new_ids and self.original_id not in rows else None
 
 
 def empty_queue():
@@ -190,6 +213,57 @@ def check_entries(state, counts, expected):
             check(row['content_sha256'] == hashlib.sha256(message).hexdigest(), 'Store content hash matches octets')
 
 
+def check_stop_during_milter_start():
+    """Block the real Perl adapter before it acquires its listener lock."""
+    socket_path = Path('/lab/milter/intake.sock')
+    pidfile = socket_path.with_suffix('.pid')
+    poll = select.poll()
+    pidfd = None
+    db = sqlite3.connect(BASE / 'ledger.sqlite', isolation_level=None)
+    try:
+        db.execute('BEGIN EXCLUSIVE')
+        with subprocess.Popen(['/lab/control', 'milter-start'],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as start:
+            try:
+                def registered():
+                    if start.poll() is not None:
+                        raise AssertionError('Milter start exited before registration')
+                    try:
+                        pid = int(pidfile.read_text())
+                        argv = (Path('/proc') / str(pid) / 'cmdline').read_bytes().split(b'\0')
+                    except (FileNotFoundError, ValueError):
+                        return None
+                    if argv[1:5] == [b'/src/lab/inbound-mta/intake.pl', b'serve',
+                                     os.fsencode(BASE / 'ledger.sqlite'), os.fsencode(socket_path)]:
+                        return pid
+                    return None
+
+                pid = await_value('actual Milter registered before listener acquisition', registered, timeout=5)
+                pidfd = os.pidfd_open(pid)
+                poll.register(pidfd, select.POLLIN)
+                with Path(str(socket_path) + '.lock').open('rb') as listener_lock:
+                    fcntl.flock(listener_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                check(not socket_path.exists() and not poll.poll(0),
+                      'SQLite blocks the registered Milter before listener startup')
+                control('milter-stop')
+                # Observe exit before releasing SQLite: no future bind can race our assertion.
+                stopped = bool(poll.poll(0))
+                db.rollback()
+                check(stopped, 'stop waits for the pre-listener supervisor to exit')
+                check(start.wait(timeout=5) != 0 and not pidfile.exists() and not socket_path.exists(),
+                      'releasing SQLite after stop leaves no Milter socket or pidfile')
+            finally:
+                db.rollback()
+                if start.poll() is None:
+                    control('milter-stop')
+                    start.wait(timeout=15)
+    finally:
+        if pidfd is not None:
+            os.close(pidfd)
+        db.close()
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--engine', choices=('sqlite', 'postgres'), required=True)
@@ -200,6 +274,7 @@ def main():
     check(json.loads(CONFIG.read_text())['engine'] == args.engine, 'explicit Store engine matches isolated setup')
     fixture('provision', A, 'alice')  # Bob is accepted by Postfix but absent in Store.
     fault('after-alice')
+    check_stop_during_milter_start()
     control('milter-start')
     control('postfix-start')
     check(empty_queue(), 'fresh synthetic queue is empty')
@@ -218,7 +293,12 @@ def main():
     check(first['idempotency_key'] == token and int(first['received_at']) == received_at,
           'Store receipt retains trusted token and original intake timestamp')
     control('postfix-stop')
+    crash = control('milter-crash')
+    check(b'Supervisor exited; prefork workers still hold the listener lock' in crash,
+          'real supervisor crash leaves prefork workers holding the listener lock')
     control('milter-stop')
+    check(not Path('/lab/milter/intake.sock').exists(),
+          'controller clears socket only after recovering the listener lock')
     # Quiescence precedes the cursor: an old child finishing during shutdown
     # must not satisfy the assertion that a new retry ran after restart.
     before_restart = len(events())
@@ -342,12 +422,9 @@ def main():
     control('postfix-stop')
     control('queue-requeue', qid)
     control('postfix-start')
-    def requeued():
-        rows = queue_rows()
-        if len(rows) > 1:
-            raise AssertionError('Requeue created unexpected extra queue IDs')
-        return rows if len(rows) == 1 and qid not in rows else None
-    replacement = await_value('administrative requeue changes queue ID', requeued)
+    observed_requeue = RequeueObservation(qid)
+    replacement = await_value('administrative requeue leaves exactly one replacement queue ID',
+                              lambda: observed_requeue.observe(queue_rows()))
     replacement_id = next(iter(replacement))
     check(ledger_rows() == held_ledger, 'administrative requeue does not mint another intake identity')
     start = len(events())

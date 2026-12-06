@@ -3,17 +3,44 @@
 
 Only the disposable Docker lab may execute this wrapper. Message input never
 selects configuration or fault controls. No fault can forge a successful Store
-receipt. Production code must invoke intake.py directly, not this test seam.
+receipt. Production code must invoke intake.pl directly, not this test seam.
 """
 import fcntl
 import hashlib
 import json
 import os
+import selectors
 from pathlib import Path
 import sys
 import time
+import subprocess
 
-import intake
+HERE = Path(__file__).resolve().parent
+MAX_QUEUE_BYTES = 65536 + 16384
+INPUT_TIMEOUT = 15
+
+
+def read_queue_input(fd, timeout):
+    """Read one bounded queue file with a single deadline, not per chunk."""
+    deadline = time.monotonic() + timeout
+    raw = bytearray()
+    with selectors.PollSelector() as selector:
+        selector.register(fd, selectors.EVENT_READ)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not selector.select(remaining):
+                raise TimeoutError('Postfix queue input deadline')
+            chunk = os.read(fd, min(65536, MAX_QUEUE_BYTES + 1 - len(raw)))
+            if not chunk:
+                return bytes(raw)
+            raw.extend(chunk)
+            if len(raw) > MAX_QUEUE_BYTES:
+                raise ValueError('Postfix queue input exceeds size limit')
+
+def invoke(script, args, raw):
+    return subprocess.run(['perl', str(HERE / script), *args], input=raw,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          timeout=18, check=True).stdout
 
 ADDRESSES = {'alice@reference.invalid': 'alice', 'bob@reference.invalid': 'bob'}
 
@@ -27,8 +54,7 @@ def attempt(base, address, raw):
     event = {'recipient': address, 'pid': os.getpid(), 'at_ns': time.time_ns(),
              'queue_sha256': hashlib.sha256(raw).hexdigest()}
     try:
-        token, message = intake.queue_boundary(raw)
-        event.update(token=token, message_sha256=hashlib.sha256(message).hexdigest())
+        event.update(json.loads(invoke('intake-observe.pl', [], raw)))
     except Exception:
         # The actual adapter below still decides custody, never this observer.
         pass
@@ -39,8 +65,8 @@ def attempt(base, address, raw):
         else:
             if (fault_dir / ('alter-' + local)).exists():
                 raw += b'altered-by-test\r\n'
-            intake.deliver(intake.Ledger(base / 'ledger.sqlite'),
-                           base / 'store.json', address, raw)
+            invoke('intake.pl', ['deliver', str(base / 'ledger.sqlite'),
+                                 str(base / 'store.json'), address], raw)
             if (fault_dir / ('after-' + local)).exists():
                 event['outcome'] = 'committed_ack_lost'
             else:
@@ -72,7 +98,7 @@ def main():
     # use their configured Perl runtime and must not mutate their caller's PATH.
     os.environ['PATH'] = '/usr/local/bin:/usr/bin:/bin'
     try:
-        raw = intake.read_bounded(sys.stdin.fileno(), intake.MAX_QUEUE_BYTES, 15)
+        raw = read_queue_input(sys.stdin.fileno(), INPUT_TIMEOUT)
         return attempt(Path('/lab/intake'), sys.argv[1], raw)
     except Exception:
         return 75
