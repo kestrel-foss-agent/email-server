@@ -14,7 +14,7 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbi
 WORKDIR /src
 
 FROM base AS dovecot
-COPY lab/readonly-imap/bootstrap-dovecot.sh /tmp/bootstrap-dovecot.sh
+COPY --from=dovecot_adapter /bootstrap-dovecot.sh /tmp/bootstrap-dovecot.sh
 RUN sh /tmp/bootstrap-dovecot.sh /lab/dovecot
 
 FROM base
@@ -25,7 +25,8 @@ COPY --from=dovecot /lab/dovecot/runtime /lab/dovecot/runtime
 COPY . /src
 COPY --from=postfix_adapter / /opt/postfix-adapter
 RUN cpanm --notest /opt/postfix-adapter
-RUN lab/readonly-imap/build-plugin.sh /lab/dovecot/runtime /lab/imap-plugins \
+COPY --from=dovecot_adapter /build-plugin.sh /bridge-io.c /bridge-io.h /overnet-readonly-plugin.c /opt/dovecot-adapter/
+RUN /opt/dovecot-adapter/build-plugin.sh /lab/dovecot/runtime /lab/imap-plugins \
  && mkdir -p /lab \
  && python3 -m venv /lab/venv \
  && perl -MDBD::Pg -MDBD::SQLite -MOvernet::Mail::Store -Ilib -e 1 \
@@ -38,6 +39,7 @@ RUN lab/readonly-imap/build-plugin.sh /lab/dovecot/runtime /lab/imap-plugins \
  && install -o root -g root -m 755 lab/inbound-mta/control /lab/control \
  && chmod 755 lab/inbound-mta/pipe-delivery \
  && install -d -o intake -g postfix -m 2750 /lab/milter \
+ && sha256sum /lab/imap-plugins/lib20_overnet_readonly_plugin.so > /lab/dovecot-plugin.sha256 \
  && dpkg-query -W postfix postgresql-15 postgresql-client-15 python3 > /lab/versions.txt \
  && perl -MSendmail::PMilter -e 'print "Sendmail::PMilter $Sendmail::PMilter::VERSION\n"' >> /lab/versions.txt \
  && perl -MDBD::Pg -MDBD::SQLite -e 'print "DBD::Pg $DBD::Pg::VERSION\nDBD::SQLite $DBD::SQLite::VERSION\n"' >> /lab/versions.txt

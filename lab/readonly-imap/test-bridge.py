@@ -10,6 +10,8 @@ import time
 import unittest
 
 HERE = Path(__file__).resolve().parent
+ADAPTER = Path(os.environ.get('OVERNET_DOVECOT_ADAPTER_DIR',
+                             HERE.parents[2] / 'overnet-perl' / 'adapter-dovecot')).resolve()
 
 
 class BridgeIO(unittest.TestCase):
@@ -18,7 +20,7 @@ class BridgeIO(unittest.TestCase):
         cls.build = tempfile.TemporaryDirectory(prefix='overnet-bridge-build-')
         cls.probe = Path(cls.build.name) / 'probe'
         subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-Wall', '-Wextra', '-Werror',
-                        str(HERE / 'bridge-io.c'), str(HERE / 'bridge-probe.c'), '-o', str(cls.probe)], check=True)
+                        '-I', str(ADAPTER), str(ADAPTER / 'bridge-io.c'), str(HERE / 'bridge-probe.c'), '-o', str(cls.probe)], check=True)
 
     @classmethod
     def tearDownClass(cls):

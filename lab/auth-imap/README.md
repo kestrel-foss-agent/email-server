@@ -9,6 +9,9 @@ and every decoded byte for each account.
 Run the lab on a Linux Docker host with BuildKit from the repository root.
 Check out `overnet-perl` alongside this repository, or point
 `OVERNET_POSTFIX_ADAPTER_DIR` at its `adapter-postfix-perl` directory.
+It also uses `adapter-dovecot` from the sibling checkout, or the directory
+named by `OVERNET_DOVECOT_ADAPTER_DIR`. The authenticated lab checks and prints
+the SHA-256 of the plugin at the configured Dovecot path before serving mail.
 
 ```sh
 bash scripts/auth-imap-lab.sh

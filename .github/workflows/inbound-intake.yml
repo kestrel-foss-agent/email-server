@@ -10,6 +10,7 @@ permissions:
 
 env:
   OVERNET_POSTFIX_ADAPTER_DIR: ${{ github.workspace }}/.overnet-perl/adapter-postfix-perl
+  OVERNET_DOVECOT_ADAPTER_DIR: ${{ github.workspace }}/.overnet-perl/adapter-dovecot
 
 jobs:
   components:
@@ -21,7 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: overnet-project/overnet-perl
-          ref: e0404aa8671eebd44faf8ba8a4831170541dacfd
+          ref: 1754e857f8cd05eac050b1bda9a778bdeaa2ff71
           path: .overnet-perl
           persist-credentials: false
       - uses: shogo82148/actions-setup-perl@53e33bb27be492a926eee378e8a5f7ff6618b061 # v1.43.1
@@ -38,7 +39,7 @@ jobs:
           echo "PERL5LIB=$RUNNER_TEMP/overnet-syscall${PERL5LIB:+:$PERL5LIB}" >> "$GITHUB_ENV"
       - name: Test persistent intake and fail-closed Store delivery
         run: |
-          test "$(git -C .overnet-perl rev-parse HEAD)" = e0404aa8671eebd44faf8ba8a4831170541dacfd
+          test "$(git -C .overnet-perl rev-parse HEAD)" = 1754e857f8cd05eac050b1bda9a778bdeaa2ff71
           cpanm "$OVERNET_POSTFIX_ADAPTER_DIR"
           python3 -B lab/inbound-mta/test-intake.py
           python3 -B lab/inbound-mta/test-pipe-wrapper.py
@@ -46,8 +47,8 @@ jobs:
           prove -Ilib t/inbound-mta-contract.t t/inbound.t t/inbound-recovery.t lab/inbound-mta/test-store-fixture.t
       - name: Build pinned Dovecot and verify intake Store readback
         run: |
-          lab/readonly-imap/bootstrap-dovecot.sh "$RUNNER_TEMP/dovecot-245"
-          lab/readonly-imap/build-plugin.sh "$RUNNER_TEMP/dovecot-245/runtime" "$RUNNER_TEMP/overnet-imap-plugin"
+          "$OVERNET_DOVECOT_ADAPTER_DIR/bootstrap-dovecot.sh" "$RUNNER_TEMP/dovecot-245"
+          "$OVERNET_DOVECOT_ADAPTER_DIR/build-plugin.sh" "$RUNNER_TEMP/dovecot-245/runtime" "$RUNNER_TEMP/overnet-imap-plugin"
           python3 -B lab/inbound-mta/test-readback.py --prefix "$RUNNER_TEMP/dovecot-245/runtime" --plugin-dir "$RUNNER_TEMP/overnet-imap-plugin"
 
   postfix-integration:
@@ -59,12 +60,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: overnet-project/overnet-perl
-          ref: e0404aa8671eebd44faf8ba8a4831170541dacfd
+          ref: 1754e857f8cd05eac050b1bda9a778bdeaa2ff71
           path: .overnet-perl
           persist-credentials: false
       - name: Build and run disposable network-isolated inbound lab
         run: |
-          test "$(git -C .overnet-perl rev-parse HEAD)" = e0404aa8671eebd44faf8ba8a4831170541dacfd
+          test "$(git -C .overnet-perl rev-parse HEAD)" = 1754e857f8cd05eac050b1bda9a778bdeaa2ff71
+          git -C .overnet-perl rev-parse HEAD
           bash scripts/inbound-mta-lab.sh check
       - name: Authenticate two stock Thunderbird clients and retrieve their attachments
         run: bash scripts/auth-imap-lab.sh

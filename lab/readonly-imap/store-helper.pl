@@ -122,15 +122,21 @@ sub run {
         $request .= $part;
         die "request too long\n" if length($request) > 32;
     }
-    die "invalid request\n" if $request ne "SNAPSHOT\n" && $request !~ /\AFETCH ([1-9][0-9]{0,9})\n\z/;
+
+    my ($validity, $uid);
+    if ($request ne "SNAPSHOT\n") {
+        ($validity, $uid) = $request =~ /\AFETCH ([1-9][0-9]{0,9}) ([1-9][0-9]{0,9})\n\z/;
+        die "invalid request\n" if !defined $uid;
+        $validity = integer($validity, 1, 4294967295);
+        $uid = integer($uid, 1, 4294967294);
+    }
     my $store = open_store($config);
     my $answer;
     if ($request eq "SNAPSHOT\n") {
         $answer = snapshot($store, $config->{mailbox_id});
     } else {
-        $request =~ /\AFETCH ([1-9][0-9]{0,9})\n\z/ or die "invalid request\n";
-        my $uid = integer($1, 1, 4294967294);
-        my $entry = $store->load_mailbox_uid(mailbox_id => $config->{mailbox_id}, uid => $uid);
+        my $entry = $store->load_mailbox_uid(mailbox_id => $config->{mailbox_id}, uid => $uid,
+                                             uidvalidity => $validity);
         die "absent message\n" if !$entry;
         my $raw = $entry->{message}->raw_bytes;
         die "message too large\n" if !length($raw) || length($raw) > 10485760;

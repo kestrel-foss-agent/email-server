@@ -36,10 +36,7 @@ HERE = Path(__file__).resolve().parent
 PERL = shutil.which('perl')
 PERL5LIB = os.environ.get('PERL5LIB', '')
 ENV = {'PATH': str(Path(PERL).parent)+':/usr/bin:/bin', 'USER': 'overnet-synthetic-fixture', 'PERL5LIB': PERL5LIB}
-VERSION = subprocess.check_output([str(PREFIX/'sbin/dovecot'), '--version'], text=True).strip().split()[0]
-if VERSION != '2.4.5':
-    PARSER.error('This integration requires exactly Dovecot 2.4.5')
-
+VERSION = subprocess.check_output([str(PREFIX/"sbin/dovecot"), "--version"], text=True).strip()
 HEADER = (b'From: sender@example.invalid\r\nTo: reader@example.invalid\r\n'
           b'Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n'
           b'Message-ID: <synthetic@example.invalid>\r\nMIME-Version: 1.0\r\n')
@@ -75,6 +72,17 @@ class PipeClient(imaplib.IMAP4_stream):
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=self.child_stderr, shell=False, close_fds=True, preexec_fn=process_limits)
         self.writefile, self.readfile = self.process.stdin, self.process.stdout
+
+    def read(self, size):
+        return self.record(super().read(size))
+
+    def readline(self):
+        return self.record(super().readline())
+
+    def record(self, response):
+        if hasattr(self, 'transcript'):
+            self.transcript.extend(response)
+        return response
 
 
 def deadline(*_):
@@ -159,8 +167,13 @@ class ReadOnlyIntegration(unittest.TestCase):
         return subprocess.run([PERL, str(HERE/'store-helper.pl'), str(config or self.config)],
                               env=ENV, input=request, capture_output=True, timeout=12)
 
+    def helper_fetch(self, uid, config=None, validity=None):
+        if validity is None:
+            validity, _, _ = self.snapshot(config)
+        return self.helper(f'FETCH {validity} {uid}\n'.encode(), config)
+
     def helper_body(self, uid, config=None):
-        p = self.helper(f'FETCH {uid}\n'.encode(), config)
+        p = self.helper_fetch(uid, config)
         self.assertEqual(p.returncode, 0, p.stderr)
         first, body = p.stdout.split(b'\n', 1)
         self.assertEqual(first, f'DATA {len(body)}'.encode())
@@ -344,7 +357,7 @@ class ReadOnlyIntegration(unittest.TestCase):
     def test_08_corrupt_content_fails_without_substitute(self):
         self.receive()
         self.fixture('corrupt', uid=1)
-        self.assertEqual(self.helper(b'FETCH 1\n').stdout, b'ERR\n')
+        self.assertEqual(self.helper_fetch(1).stdout, b'ERR\n')
         out = self.wire(b'a EXAMINE INBOX\r\nb UID FETCH 1 BODY.PEEK[]\r\nz LOGOUT\r\n')
         self.assertNotIn(PLAIN, out)
         self.assertNotIn(b'corrupt-synthetic-body', out)
@@ -353,12 +366,53 @@ class ReadOnlyIntegration(unittest.TestCase):
     def test_09_missing_content_fails_without_substitute(self):
         self.receive()
         self.fixture('missing', uid=1)
-        p = self.helper(b'FETCH 1\n')
+        p = self.helper_fetch(1)
         self.assertNotEqual(p.returncode, 0)
         self.assertEqual(p.stdout, b'ERR\n')
         out = self.wire(b'a EXAMINE INBOX\r\nb UID FETCH 1 BODY.PEEK[]\r\nz LOGOUT\r\n')
         self.assertNotIn(PLAIN, out)
         self.assertRegex(out, rb'b NO |\* BYE ')
+
+    def test_mailbox_generation_change_does_not_reuse_uid_in_open_session(self):
+        self.receive()
+        validity, _, _ = self.snapshot()
+        old = self.client(expected=1)
+        self.assertEqual(old.response('UIDVALIDITY')[1], [str(validity).encode()])
+        self.assertEqual(self.helper(b'FETCH 1\n').stdout, b'ERR\n')
+
+        # Switch only the selected fixture's helper configuration, atomically.
+        # Create a distinguishable generation without adding a Store reset API.
+        replacement = self.new_config()
+        self.fixture('init', config=replacement, mailbox='allocate-first')
+        self.fixture('ensure', config=replacement)
+        self.fixture('receive', config=replacement,
+                     raw_b64=base64.b64encode(MULTIPART).decode(), key='replacement')
+        new_validity, _, _ = self.snapshot(replacement)
+        self.assertNotEqual(new_validity, validity)
+        original = self.config.with_name('original.json')
+        original.write_bytes(self.config.read_bytes())
+        self.cleanup_configs = [original if p == self.config else p for p in self.cleanup_configs]
+        switch = self.config.with_suffix('.new')
+        switch.write_bytes(replacement.read_bytes())
+        switch.replace(self.config)
+
+        stale = self.helper_fetch(1, validity=validity)
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertEqual(stale.stdout, b'ERR\n')
+        old.transcript = bytearray()
+        try:
+            status, data = old.uid('FETCH', '1', '(BODY.PEEK[])')
+        except imaplib.IMAP4.abort:
+            pass
+        else:
+            self.assertEqual(status, 'NO', data)
+            self.assertFalse(any(isinstance(item, tuple) for item in data))
+        self.assertNotIn(MULTIPART, old.transcript)
+        self.assertNotRegex(bytes(old.transcript), rb'BODY\[\] \{[0-9]+\}')
+        fresh = self.client(expected=1)
+        self.assertEqual(fresh.response('UIDVALIDITY')[1], [str(new_validity).encode()])
+        self.assertEqual(self.body(fresh, 1), MULTIPART)
+        fresh.logout()
 
     def test_10_absent_schema_is_not_created(self):
         absent = self.new_config()
@@ -465,7 +519,7 @@ class ReadOnlyIntegration(unittest.TestCase):
         c.logout()
         oversized = raw + b'x'
         self.receive(oversized, 'over-limit', max_bytes=limit + 1)
-        p = self.helper(b'FETCH 2\n')
+        p = self.helper_fetch(2)
         self.assertNotEqual(p.returncode, 0)
         self.assertEqual(p.stdout, b'ERR\n')
         out = self.wire(b'a EXAMINE INBOX\r\nb UID FETCH 2 BODY.PEEK[]\r\nz LOGOUT\r\n')

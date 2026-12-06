@@ -21,8 +21,9 @@ case "$mode" in
   *) echo 'Usage: auth-imap-lab.sh [check|serve|stop]' >&2; exit 2 ;;
 esac
 source scripts/postfix-adapter-dir.sh
+source scripts/dovecot-adapter-dir.sh
 trap cleanup EXIT
-timeout --kill-after=30s 1200s docker build --build-context "postfix_adapter=$adapter_dir" -t "$name:mail" -f lab/inbound-mta/Dockerfile .
+timeout --kill-after=30s 1200s docker build --build-context "postfix_adapter=$adapter_dir" --build-context "dovecot_adapter=$dovecot_adapter_dir" -t "$name:mail" -f lab/inbound-mta/Dockerfile .
 timeout --kill-after=30s 900s docker build --build-arg "MAIL_IMAGE=$name:mail" \
   -t "$name:login" -f lab/auth-imap/Dockerfile .
 limits=(--name "$name" --network none --pids-limit 512 --memory 2g --shm-size 256m --cpus 2)

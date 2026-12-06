@@ -140,6 +140,9 @@ def main():
     if (not Path('/.dockerenv').is_file() or os.geteuid() != 0
             or socket.if_nameindex() != [(1, 'lo')] or not Path('/lab/versions.txt').is_file()):
         raise RuntimeError('requires the network-isolated auth IMAP lab container')
+    plugin_manifest = Path('/lab/dovecot-plugin.sha256')
+    run('sha256sum', '-c', plugin_manifest)
+    print('Built standalone Dovecot plugin SHA-256: ' + plugin_manifest.read_text().strip(), flush=True)
     ROOT.mkdir()
     credentials()
     if sys.argv[1:] not in ([], ['serve']):

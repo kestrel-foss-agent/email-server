@@ -2,7 +2,7 @@
 
 This is a bounded **local synthetic storage integration**, not an IMAP service,
 login implementation, account authorization design, or deployment. Dovecot CE
-**2.4.5** supplies the mature IMAP and MIME parser. Overnet Store and its Blossom
+**2.4.5** supplies the mature IMAP and MIME parser via the standalone Overnet Perl Dovecot adapter. Overnet Store and its Blossom
 backend remain the only authoritative mailbox and byte store. No IMAP listener,
 Dovecot master/login process, passdb/userdb, credentials, real account mapping,
 Maildir, mbox, or persistent Dovecot index is introduced.
@@ -19,9 +19,10 @@ Install the repository's Perl 5.40+ dependencies first, plus C build tools,
 pkg-config, OpenSSL headers, Python 3, curl and GNU tar. Use new build directories:
 
 ```sh
-lab/readonly-imap/bootstrap-dovecot.sh /tmp/overnet-dovecot-245
-lab/readonly-imap/build-plugin.sh /tmp/overnet-dovecot-245/runtime /tmp/overnet-imap-plugin
-python3 lab/readonly-imap/test-bridge.py
+source scripts/dovecot-adapter-dir.sh
+"$dovecot_adapter_dir/bootstrap-dovecot.sh" /tmp/overnet-dovecot-245
+"$dovecot_adapter_dir/build-plugin.sh" /tmp/overnet-dovecot-245/runtime /tmp/overnet-imap-plugin
+OVERNET_DOVECOT_ADAPTER_DIR="$dovecot_adapter_dir" python3 lab/readonly-imap/test-bridge.py
 python3 lab/readonly-imap/test-protocol.py \
   --prefix /tmp/overnet-dovecot-245/runtime --plugin-dir /tmp/overnet-imap-plugin
 python3 lab/readonly-imap/test-readonly.py \
@@ -91,7 +92,7 @@ two-command protocol.
 
 - `mailbox_state(mailbox_id => ...)`
 - `mailbox_uid_entries(mailbox_id => ..., after_uid => ..., limit => 128)`
-- `load_mailbox_uid(mailbox_id => ..., uid => ...)`
+- `load_mailbox_uid(mailbox_id => ..., uid => ..., uidvalidity => ...)`
 
 The helper's SQLite connection uses `SQLITE_OPEN_READONLY`, `query_only` and
 deferred read transactions. Missing files cannot be created. Empty/old/invalid
@@ -119,7 +120,9 @@ original opaque Bcc header, remain part of the stored message bytes.
 ## Framing, limits, and failure behavior
 
 One short-lived child handles one request and exits. Its only commands are
-`SNAPSHOT\n` and `FETCH <uid>\n`. Snapshot responses are canonical decimal lines:
+`SNAPSHOT\n` and `FETCH <uidvalidity> <uid>\n`. The Store checks UIDVALIDITY and UID in one statement before reading the immutable
+body by digest. Mismatches return no bytes, and the old UID-only command is not
+accepted. Snapshot responses are canonical decimal lines:
 `OK <uidvalidity> <uidnext> <count>\n`, then `<uid> <received_at>\n` per entry.
 Fetch responds `DATA <length>\n` followed by exactly that many binary octets.
 Errors are generic `ERR\n` and nonzero exit; exception details are not exposed.

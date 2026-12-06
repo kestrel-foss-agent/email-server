@@ -11,7 +11,7 @@ The [CI history](real-postfix.md#verified-ci) records the earlier component chec
 
 ## Components and trust
 
-The [standalone Postfix adapter](https://github.com/overnet-project/overnet-perl/tree/e0404aa8671eebd44faf8ba8a4831170541dacfd/adapter-postfix-perl)
+The [standalone Postfix adapter](https://github.com/overnet-project/overnet-perl/tree/1754e857f8cd05eac050b1bda9a778bdeaa2ff71/adapter-postfix-perl)
 owns the intake and delivery framing. This lab's `intake.pl` binds it to
 `store-delivery.pl`, which opens the existing Store and supplies its
 `receive_delivery` method as the adapter's backend. The adapter can be tested
@@ -21,6 +21,10 @@ configuration or the authority for mailbox storage.
 CI pins the reviewed adapter merge. For the lab, check out that revision of
 `overnet-perl` next to this repo or set
 `OVERNET_POSTFIX_ADAPTER_DIR` to an explicit `adapter-postfix-perl` checkout.
+Set `OVERNET_DOVECOT_ADAPTER_DIR` to the `adapter-dovecot` directory if using
+a checkout other than the sibling `overnet-perl`. CI pins both adapters to one
+Overnet Perl revision. The inbound image builds the standalone plugin, and the
+authenticated Thunderbird image inherits that same binary.
 The build takes it as a local BuildKit build context, not a download at
 container runtime.
 

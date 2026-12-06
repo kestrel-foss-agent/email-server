@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  OVERNET_DOVECOT_ADAPTER_DIR: ${{ github.workspace }}/.overnet-perl/adapter-dovecot
+
 jobs:
   readonly-imap:
     name: Dovecot 2.4.5 with SQLite and PostgreSQL
@@ -29,6 +32,12 @@ jobs:
       OVERNET_TEST_PG_USER: postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: overnet-project/overnet-perl
+          ref: 1754e857f8cd05eac050b1bda9a778bdeaa2ff71
+          path: .overnet-perl
+          persist-credentials: false
       - uses: shogo82148/actions-setup-perl@a99edab616eaa8a66bbc16363c77a83361e5f2ce # v1.44.3
         with:
           perl-version: '5.40'
@@ -42,10 +51,12 @@ jobs:
           echo "PERL5LIB=$RUNNER_TEMP/overnet-syscall${PERL5LIB:+:$PERL5LIB}" >> "$GITHUB_ENV"
       - name: Install Store and Blossom dependencies
         run: cpanm --installdeps .
-      - name: Build pinned official Dovecot release and local plugin
+      - name: Build pinned official Dovecot release and standalone plugin
         run: |
-          lab/readonly-imap/bootstrap-dovecot.sh "$RUNNER_TEMP/dovecot-245"
-          lab/readonly-imap/build-plugin.sh "$RUNNER_TEMP/dovecot-245/runtime" "$RUNNER_TEMP/overnet-imap-plugin"
+          test "$(git -C .overnet-perl rev-parse HEAD)" = 1754e857f8cd05eac050b1bda9a778bdeaa2ff71
+          git -C .overnet-perl rev-parse HEAD
+          "$OVERNET_DOVECOT_ADAPTER_DIR/bootstrap-dovecot.sh" "$RUNNER_TEMP/dovecot-245"
+          "$OVERNET_DOVECOT_ADAPTER_DIR/build-plugin.sh" "$RUNNER_TEMP/dovecot-245/runtime" "$RUNNER_TEMP/overnet-imap-plugin"
       - name: Check bounded IPC and malicious helper responses
         run: |
           python3 lab/readonly-imap/test-bridge.py

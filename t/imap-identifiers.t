@@ -34,6 +34,10 @@ is $store->mailbox_uid_entries(mailbox_id => 'a', after_uid => 1, limit => 1), [
 is $store->mailbox_uid_entries(mailbox_id => 'a', after_uid => 4_294_967_295), [], 'maximum cursor never wraps';
 is $store->load_mailbox_uid(mailbox_id => 'a', uid => 4_294_967_295), undef, 'maximum UID lookup does not overflow';
 is $store->load_mailbox_uid(mailbox_id => 'b', uid => 2), undef, 'UID lookup is scoped to the selected mailbox';
+is $store->load_mailbox_uid(mailbox_id => 'a', uid => 2, uidvalidity => 1), undef,
+  'generation-bound lookup does not return the same UID from a different generation';
+is $store->load_mailbox_uid(mailbox_id => 'a', uid => 2, uidvalidity => 2)->{message}->raw_bytes, $raw->raw_bytes,
+  'generation-bound lookup preserves the original body';
 my $loaded = $store->load_mailbox_uid(mailbox_id => 'a', uid => 2);
 is [sort keys %{$loaded}], [qw(content_sha256 entry_id message received_at uid)], 'UID fetch projects only safe fields';
 is $loaded->{message}->raw_bytes, $raw->raw_bytes, 'UID fetch preserves every RFC822 octet';
@@ -82,6 +86,8 @@ for my $bad (undef, [], q{}, -1, '01', '1.5', '1e2', '+1', '1' x 19, 4_294_967_2
     'UID cursor rejects invalid values';
   like dies { $store->load_mailbox_uid(mailbox_id => 'a', uid => $bad) }, qr/bounded canonical integer/,
     'UID fetch rejects invalid values';
+  like dies { $store->load_mailbox_uid(mailbox_id => 'a', uid => 1, uidvalidity => $bad) },
+    qr/bounded canonical integer/, 'UID fetch rejects invalid generations';
 }
 like dies { $store->load_mailbox_uid(mailbox_id => 'a', uid => 0) }, qr/bounded canonical integer/, 'zero is not a UID';
 for my $bad (undef, [], q{}, 0, -1, '01', '1.5', 1001) {

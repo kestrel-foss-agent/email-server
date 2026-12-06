@@ -191,11 +191,17 @@ sub load_mailbox_uid {
   my ($self, %args) = @_;
   _mailbox_token($args{mailbox_id});
   _mailbox_integer($args{uid}, 1, 4_294_967_295);
+  my $sql =
+'SELECT e.uid, e.entry_id, e.content_sha256, e.received_at FROM mailbox_entries e WHERE e.mailbox_id = ? AND e.uid = ?';
+  my @bind = @args{qw(mailbox_id uid)};
+  if (exists $args{uidvalidity}) {
+    _mailbox_integer($args{uidvalidity}, 1, 4_294_967_295);
+    $sql .= ' AND EXISTS (SELECT 1 FROM mailboxes m WHERE m.mailbox_id = e.mailbox_id AND m.uidvalidity = ?)';
+    push @bind, $args{uidvalidity};
+  }
   return $self->_transaction(
     sub {
-      my $row = $self->_dbh->selectrow_hashref(
-        'SELECT uid, entry_id, content_sha256, received_at FROM mailbox_entries WHERE mailbox_id = ? AND uid = ?',
-        undef, $args{mailbox_id}, $args{uid},);
+      my $row = $self->_dbh->selectrow_hashref($sql, undef, @bind);
       return if !$row;
       return {%{$row}, message => $self->_content($row->{content_sha256})};
     }
@@ -324,7 +330,11 @@ a session snapshot contract for future expunge or mailbox recreation.
 
 Requires C<mailbox_id> and a canonical C<uid> from 1 through 4294967295. Returns
 receipt metadata plus C<uid> and exact RawMessage C<message>, or nothing if
-absent in that mailbox. Uses the same corruption checks as receipt-ID fetch.
+absent in that mailbox. Optional C<uidvalidity> is a canonical integer from 1
+through 4294967295. When supplied, the lookup matches the UID and mailbox
+generation in one statement and returns nothing if the generation differs.
+Content is loaded and checked by the selected digest, never by a second UID
+lookup. Uses the same corruption checks as receipt-ID fetch.
 Private envelopes, receipt keys and other-recipient data are never projected.
 Global receipt entry IDs remain independent and are not IMAP UIDs.
 

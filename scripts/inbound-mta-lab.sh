@@ -14,9 +14,10 @@ case "${1:-check}" in
     [[ $# -le 1 ]] || { echo 'Usage: scripts/inbound-mta-lab.sh [check]' >&2; exit 2; }
     command -v docker >/dev/null
     source scripts/postfix-adapter-dir.sh
+    source scripts/dovecot-adapter-dir.sh
     command -v timeout >/dev/null
     trap cleanup EXIT
-    timeout --kill-after=30s 1200s docker build --build-context "postfix_adapter=$adapter_dir" -f lab/inbound-mta/Dockerfile -t "$image" .
+    timeout --kill-after=30s 1200s docker build --build-context "postfix_adapter=$adapter_dir" --build-context "dovecot_adapter=$dovecot_adapter_dir" -f lab/inbound-mta/Dockerfile -t "$image" .
     docker image inspect "$image" --format '{{.Id}}'
     timeout --kill-after=10s 660s docker run --name "$name" --network none \
       --pids-limit 128 --memory 1g --cpus 2 "$image" check
