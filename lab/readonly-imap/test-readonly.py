@@ -37,6 +37,9 @@ PERL = shutil.which('perl')
 PERL5LIB = os.environ.get('PERL5LIB', '')
 ENV = {'PATH': str(Path(PERL).parent)+':/usr/bin:/bin', 'USER': 'overnet-synthetic-fixture', 'PERL5LIB': PERL5LIB}
 VERSION = subprocess.check_output([str(PREFIX/"sbin/dovecot"), "--version"], text=True).strip()
+# This fixture loads a private-ABI plugin built against Dovecot 2.4.5.
+if not re.match(r'^2\.4\.5(?=$|[\s-])', VERSION):
+    PARSER.error(f'expected Dovecot 2.4.5 for the plugin fixture, got {VERSION!r}')
 HEADER = (b'From: sender@example.invalid\r\nTo: reader@example.invalid\r\n'
           b'Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n'
           b'Message-ID: <synthetic@example.invalid>\r\nMIME-Version: 1.0\r\n')
@@ -403,7 +406,8 @@ class ReadOnlyIntegration(unittest.TestCase):
         try:
             status, data = old.uid('FETCH', '1', '(BODY.PEEK[])')
         except imaplib.IMAP4.abort:
-            pass
+            self.assertIn(b'* BYE FETCH failed: Overnet local reader unavailable', old.transcript.splitlines(),
+                          f'expected explicit FETCH rejection, got {bytes(old.transcript)!r}')
         else:
             self.assertEqual(status, 'NO', data)
             self.assertFalse(any(isinstance(item, tuple) for item in data))
