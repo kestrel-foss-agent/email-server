@@ -1,5 +1,6 @@
 .dockerignore
 .github/dependabot.yml
+.github/workflows/markdown-lint.yml
 .github/workflows/mutation.yml
 .github/workflows/perl-tests.yml
 .gitignore
