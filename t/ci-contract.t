@@ -7,14 +7,21 @@ ok scalar(@workflows), 'workflows are present';
 for my $path (@workflows) {
   my $source = slurp($path);
   like $source, qr/permissions:\s*\n\s+contents: read/, "$path has read-only token permissions";
+  unlike $source, qr/pull_request_target/, "$path never runs PR code with privileged triggers";
+  my $markdown = $path eq '.github/workflows/markdown-lint.yml';
+  if ($markdown) {
+    like $source, qr{^    uses: overnet-project/spec/[.]github/workflows/markdown-lint[.]yml\@main$}m,
+      'Markdown uses the shared first-party rule set';
+  }
   for my $line (split /\n/, $source) {
     next if $line !~ /\buses:\s*(\S+)/;
+    next if $markdown && $1 eq 'overnet-project/spec/.github/workflows/markdown-lint.yml@main';
     like $1, qr{\A[\w.-]+/[\w./-]+\@[a-f0-9]{40}\z}, "$path pins every external action by full SHA";
   }
+  next if $markdown; # No Perl build or native prerequisites in the Markdown-only job.
   like $source,   qr/sudo apt-get install -y libgmp-dev/, "$path installs the native Blossom dependency prerequisite";
   like $source,   qr{bash scripts/prepare-syscall-headers[.]sh}, "$path prepares actual platform syscall definitions";
   like $source,   qr{PERL5LIB=.*overnet-syscall}, "$path exposes generated headers to mandatory orphan tests";
-  unlike $source, qr/pull_request_target/,        "$path never runs PR code with privileged triggers";
 }
 my $ci = slurp('.github/workflows/perl-tests.yml');
 like $ci, qr/^  push:\s*\n  pull_request:/m, 'feature branch pushes run CI before a PR is opened';
