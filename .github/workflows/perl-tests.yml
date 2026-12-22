@@ -9,6 +9,10 @@ permissions:
   contents: read
 
 jobs:
+  # Keep the existing author tests until the two checks agree in CI.
+  shared-author-style:
+    uses: overnet-project/overnet-perl/.github/workflows/perl-author-style.yml@main
+
   test:
     # Match coverage: Ubuntu 24.04 packages CMake 3 for Alien::cmake3.
     runs-on: ubuntu-24.04
@@ -58,6 +62,11 @@ jobs:
         run: |
           bash scripts/check.sh test
           bash scripts/check.sh author
+
+      - name: Run shared POD coverage (parity)
+        uses: overnet-project/overnet-perl/overnet-perl-style/configs/github-actions/pod-coverage@main
+        with:
+          working-directory: .
       - name: Build and test the source distribution
         run: bash scripts/check.sh dist
 
