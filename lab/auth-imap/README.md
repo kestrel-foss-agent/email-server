@@ -17,13 +17,13 @@ the SHA-256 of the plugin at the configured Dovecot path before serving mail.
 bash scripts/auth-imap-lab.sh
 ```
 
-To run the inbound retry lab and the Thunderbird login lab together through
-Burner, use the top-level Overnet workspace with both repositories in `repos/`
-and install Burner's Perl dependencies first.
+Install Burner and its prerequisites so `overnet-burner` is on `PATH`. From a
+workspace containing `repos/email-server`, run the inbound retry and Thunderbird
+login labs together:
 
 ```sh
 OVERNET_MAIL_ROOT="$PWD/repos/email-server" OVERNET_BURNER_LIFECYCLE_TIMEOUT=4800 \
-  perl repos/overnet-burner/bin/overnet-burner run --runner rex-local-provider \
+  overnet-burner run --runner rex-local-provider \
   --scenario repos/email-server/lab/auth-imap/burner.yml
 ```
 
@@ -43,7 +43,7 @@ after the Postfix queue drains.
 
 ```sh
 OVERNET_MAIL_ROOT="$PWD/repos/email-server" OVERNET_BURNER_LIFECYCLE_TIMEOUT=2400 \
-  perl repos/overnet-burner/bin/overnet-burner run --runner rex-local-workers \
+  overnet-burner run --runner rex-local-workers \
   --scenario repos/email-server/lab/auth-imap/concurrent.yml
 ```
 
