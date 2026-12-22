@@ -18,11 +18,12 @@ bash scripts/auth-imap-lab.sh
 ```
 
 To run the inbound retry lab and the Thunderbird login lab together through
-Burner, use the top-level Overnet workspace with both repositories in `repos/`.
+Burner, use the top-level Overnet workspace with both repositories in `repos/`
+and install Burner's Perl dependencies first.
 
 ```sh
 OVERNET_MAIL_ROOT="$PWD/repos/email-server" OVERNET_BURNER_LIFECYCLE_TIMEOUT=4800 \
-  plx repos/overnet-burner/bin/overnet-burner run --runner rex-local-provider \
+  perl repos/overnet-burner/bin/overnet-burner run --runner rex-local-provider \
   --scenario repos/email-server/lab/auth-imap/burner.yml
 ```
 
@@ -42,7 +43,7 @@ after the Postfix queue drains.
 
 ```sh
 OVERNET_MAIL_ROOT="$PWD/repos/email-server" OVERNET_BURNER_LIFECYCLE_TIMEOUT=2400 \
-  plx repos/overnet-burner/bin/overnet-burner run --runner rex-local-workers \
+  perl repos/overnet-burner/bin/overnet-burner run --runner rex-local-workers \
   --scenario repos/email-server/lab/auth-imap/concurrent.yml
 ```
 
