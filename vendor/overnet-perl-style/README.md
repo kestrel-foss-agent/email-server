@@ -30,6 +30,42 @@ Install the shared local pre-commit hook:
 ./tools/install-git-hooks /path/to/perl-repo /path/to/another-perl-repo
 ```
 
+## Shared CI checks
+
+Perl Style owns the [shared workflow](../.github/workflows/perl-author-style.yml)
+for Perl Critic and POD syntax. Repos call it on `main`, so their next fresh CI
+run picks up changes automatically. Updating it doesn't trigger CI in other repos.
+
+The [shared formatting workflow](../.github/workflows/perl-tidy.yml) checks
+all tracked Perl files with the canonical four-space profile, not just modules
+under `lib/`. It includes tests, build files such as `Makefile.PL` and
+`cpanfile`, and scripts identified by a Perl shebang.
+
+To format a checkout locally with the same Perl::Tidy version used in CI:
+
+```bash
+./tools/check-perl-tidy /path/to/repo --profile configs/perltidyrc-overnet --write
+./tools/check-perl-tidy /path/to/repo --profile configs/perltidyrc-overnet
+```
+
+Repeat the formatting command if the second check reports any files.
+
+Repos that already check POD coverage can use the
+[shared coverage action](configs/github-actions/pod-coverage/action.yml).
+Dependencies, local exceptions, API lists, and example expectations stay in each repo.
+This rollout doesn't enable any new coverage checks or runnable examples.
+
+## Optional POD example checks
+
+[Write a developer-facing POD page](docs/pod-schema.md) and check its marked
+examples with an external expectation. This is opt-in; syncing configs does
+not enroll any module.
+
+## Classes
+
+Use `Moo` for new Overnet Perl classes. A thin subclass that only overrides
+behavior can use `parent` and keep its parent's constructor.
+
 ## Custom Perl::Critic Policies
 
 - [`RequireStrictures2`](lib/Perl/Critic/Policy/Overnet/RequireStrictures2.pm) requires `use strictures 2;`.

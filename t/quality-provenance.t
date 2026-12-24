@@ -7,8 +7,8 @@ use JSON::PP      ();
 use Test2::V0;
 
 my $manifest = JSON::PP::decode_json(slurp('vendor/overnet-perl-style.json'));
-is $manifest->{commit},          '63c450f5d36582e260e73e931271a9b02e0c9197', 'upstream revision is immutable';
-is scalar @{$manifest->{files}}, 42, 'complete pinned style package is retained';
+is $manifest->{commit},          'cf29bdb1e1a7d3ea0ca6e3b712897e59b5074c73', 'upstream revision is immutable';
+is scalar @{$manifest->{files}}, 51, 'complete pinned style package is retained';
 my @expected_paths = sort map { $_->{path} } @{$manifest->{files}};
 my %unique         = map      { $_ => 1 } @expected_paths;
 is scalar(keys %unique), scalar(@expected_paths), 'upstream manifest paths are unique';

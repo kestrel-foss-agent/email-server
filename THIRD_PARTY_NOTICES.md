@@ -1,8 +1,8 @@
 # Third-party notices
 
 The complete `vendor/overnet-perl-style/` package is copied without source changes
-from [overnet-project/overnet-perl](https://github.com/overnet-project/overnet-perl/tree/63c450f5d36582e260e73e931271a9b02e0c9197/overnet-perl-style),
-commit `63c450f5d36582e260e73e931271a9b02e0c9197`. Its original README,
+from [overnet-project/overnet-perl](https://github.com/overnet-project/overnet-perl/tree/cf29bdb1e1a7d3ea0ca6e3b712897e59b5074c73/overnet-perl-style),
+commit `cf29bdb1e1a7d3ea0ca6e3b712897e59b5074c73`. Its original README,
 license, source notices and file modes are retained. The machine-readable manifest
 `vendor/overnet-perl-style.json` records every original Git blob hash.
 

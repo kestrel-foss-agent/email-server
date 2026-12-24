@@ -75,8 +75,10 @@ vendor/overnet-perl-style/LICENSE
 vendor/overnet-perl-style/Makefile.PL
 vendor/overnet-perl-style/README.md
 vendor/overnet-perl-style/configs/git-hooks/pre-commit
+vendor/overnet-perl-style/configs/github-actions/check-pod/action.yml
 vendor/overnet-perl-style/configs/github-actions/mutation.yml
 vendor/overnet-perl-style/configs/github-actions/perl-tests.yml
+vendor/overnet-perl-style/configs/github-actions/pod-coverage/action.yml
 vendor/overnet-perl-style/configs/perlcriticrc-overnet
 vendor/overnet-perl-style/configs/perltidyrc-overnet
 vendor/overnet-perl-style/configs/test-templates/xt/author/devel-cover.t
@@ -84,6 +86,9 @@ vendor/overnet-perl-style/configs/test-templates/xt/author/mutation.t
 vendor/overnet-perl-style/configs/test-templates/xt/author/perlcritic.t
 vendor/overnet-perl-style/configs/test-templates/xt/author/pod-coverage.t
 vendor/overnet-perl-style/configs/test-templates/xt/author/pod-syntax.t
+vendor/overnet-perl-style/docs/examples/pod/lib/PODPilot/Notice.pm
+vendor/overnet-perl-style/docs/examples/pod/notice.json
+vendor/overnet-perl-style/docs/pod-schema.md
 vendor/overnet-perl-style/lib/Perl/Critic/Policy/Overnet/ProhibitBless.pm
 vendor/overnet-perl-style/lib/Perl/Critic/Policy/Overnet/ProhibitNewConstructor.pm
 vendor/overnet-perl-style/lib/Perl/Critic/Policy/Overnet/RequireJSONEmptyImport.pm
@@ -102,9 +107,13 @@ vendor/overnet-perl-style/t/perlcritic-overnet-require-moo-constructor-args-norm
 vendor/overnet-perl-style/t/perlcritic-overnet-require-strictures2.t
 vendor/overnet-perl-style/t/perlcritic-overnet-require-test2-in-tests.t
 vendor/overnet-perl-style/t/perlcriticrc-overnet.t
+vendor/overnet-perl-style/t/pod-schema.t
 vendor/overnet-perl-style/t/sync-configs.t
+vendor/overnet-perl-style/tools/check-perl-tidy
+vendor/overnet-perl-style/tools/check-pod
 vendor/overnet-perl-style/tools/install-git-hooks
 vendor/overnet-perl-style/tools/sync-configs
+vendor/overnet-perl-style/tools/test-check-perl-tidy.py
 vendor/overnet-perl-style/xt/author/devel-cover.t
 vendor/overnet-perl-style/xt/author/mutation-allow.txt
 vendor/overnet-perl-style/xt/author/mutation.t
