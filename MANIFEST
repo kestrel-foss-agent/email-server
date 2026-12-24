@@ -3,6 +3,7 @@
 .github/workflows/markdown-lint.yml
 .github/workflows/mutation.yml
 .github/workflows/perl-tests.yml
+.github/workflows/perl-tidy-check.yml
 .gitignore
 .perlcriticrc
 .perltidyrc

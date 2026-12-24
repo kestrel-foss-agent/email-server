@@ -20,11 +20,12 @@ sub receive ($config, $metadata, $raw) {
     } else {
         die "engine\n";
     }
-    return $store->receive_delivery(
-        %$metadata, message => Overnet::Mail::RawMessage->new(raw_bytes => $raw),
-    );
+    return $store->receive_delivery(%$metadata, message => Overnet::Mail::RawMessage->new(raw_bytes => $raw),);
 }
 
 exit Overnet::Adapter::Postfix->run_pipe(
-    args => \@ARGV, input => \*STDIN, output => \*STDOUT, receive => \&receive,
+    args    => \@ARGV,
+    input   => \*STDIN,
+    output  => \*STDOUT,
+    receive => \&receive,
 );

@@ -12,32 +12,32 @@ has raw_bytes => (is => 'ro', required => 1);
 has max_bytes => (is => 'ro', default  => sub { return 10_485_760 });
 
 sub BUILD {
-  my ($self) = @_;
-  my $limit = $self->max_bytes;
-  if (!defined $limit || ref $limit || $limit !~ /\A[1-9][0-9]*\z/smx) {
-    croak 'max_bytes must be a positive integer';
-  }
-  my $raw = $self->raw_bytes;
-  if (!defined $raw || ref $raw || !length $raw) {
-    croak 'raw_bytes must be a nonempty octet string';
-  }
-  if (utf8::is_utf8($raw)) {
-    croak 'raw_bytes must be encoded octets, not a character string';
-  }
-  if (length($raw) > $limit) {
-    croak 'raw_bytes exceeds max_bytes';
-  }
-  return;
+    my ($self) = @_;
+    my $limit = $self->max_bytes;
+    if (!defined $limit || ref $limit || $limit !~ /\A[1-9][0-9]*\z/smx) {
+        croak 'max_bytes must be a positive integer';
+    }
+    my $raw = $self->raw_bytes;
+    if (!defined $raw || ref $raw || !length $raw) {
+        croak 'raw_bytes must be a nonempty octet string';
+    }
+    if (utf8::is_utf8($raw)) {
+        croak 'raw_bytes must be encoded octets, not a character string';
+    }
+    if (length($raw) > $limit) {
+        croak 'raw_bytes exceeds max_bytes';
+    }
+    return;
 }
 
 sub size_bytes {
-  my ($self) = @_;
-  return length $self->raw_bytes;
+    my ($self) = @_;
+    return length $self->raw_bytes;
 }
 
 sub content_sha256 {
-  my ($self) = @_;
-  return sha256_hex($self->raw_bytes);
+    my ($self) = @_;
+    return sha256_hex($self->raw_bytes);
 }
 
 1;

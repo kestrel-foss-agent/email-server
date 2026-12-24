@@ -7,39 +7,39 @@ our $VERSION = '0.001';
 
 # Net::Cmd documents this override for distinguishing local pseudo responses.
 sub DEF_REPLY_CODE {
-  return 0;
+    return 0;
 }
 
 sub response {
-  my ($self) = @_;
-  my $fields = *{$self}{HASH};
-  $fields->{overnet_reply_complete} = 0;
-  $fields->{overnet_reply_code}     = undef;
-  $fields->{overnet_reply_invalid}  = 0;
-  return $self->SUPER::response;
+    my ($self) = @_;
+    my $fields = *{$self}{HASH};
+    $fields->{overnet_reply_complete} = 0;
+    $fields->{overnet_reply_code}     = undef;
+    $fields->{overnet_reply_invalid}  = 0;
+    return $self->SUPER::response;
 }
 
 sub parse_response {
-  my $self   = shift;
-  my $fields = *{$self}{HASH};
-  my @reply  = $self->SUPER::parse_response(@_);
-  if (@reply) {
-    my $first = $fields->{overnet_reply_code};
-    if (defined $first && $first ne $reply[0]) {
-      $fields->{overnet_reply_invalid} = 1;
+    my $self   = shift;
+    my $fields = *{$self}{HASH};
+    my @reply  = $self->SUPER::parse_response(@_);
+    if (@reply) {
+        my $first = $fields->{overnet_reply_code};
+        if (defined $first && $first ne $reply[0]) {
+            $fields->{overnet_reply_invalid} = 1;
+        }
+        $fields->{overnet_reply_code}     = $reply[0];
+        $fields->{overnet_reply_complete} = !$reply[1];
+    } else {
+        $fields->{overnet_reply_invalid} = 1;
     }
-    $fields->{overnet_reply_code}     = $reply[0];
-    $fields->{overnet_reply_complete} = !$reply[1];
-  } else {
-    $fields->{overnet_reply_invalid} = 1;
-  }
-  return @reply;
+    return @reply;
 }
 
 sub reply_complete {
-  my ($self) = @_;
-  my $fields = *{$self}{HASH};
-  return $fields->{overnet_reply_complete} && !$fields->{overnet_reply_invalid};
+    my ($self) = @_;
+    my $fields = *{$self}{HASH};
+    return $fields->{overnet_reply_complete} && !$fields->{overnet_reply_invalid};
 }
 
 1;

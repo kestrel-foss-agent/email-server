@@ -1,0 +1,14 @@
+name: Perl formatting
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tidy:
+    uses: overnet-project/overnet-perl/.github/workflows/perl-tidy.yml@main

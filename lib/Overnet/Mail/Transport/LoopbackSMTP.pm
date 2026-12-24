@@ -19,160 +19,160 @@ has timeout         => (is => 'ro', default  => sub { return 2 });
 has attempt_seconds => (is => 'ro', default  => sub { return 10 });
 
 sub BUILD {
-  my ($self, $args) = @_;
-  for my $key (keys %{$args}) {
-    croak 'unsupported loopback adapter option' if $key ne 'port' && $key ne 'timeout' && $key ne 'attempt_seconds';
-  }
-  for my $range (['port', 1_024, 65_535], ['timeout', 1, 30], ['attempt_seconds', 1, 30]) {
-    my ($name, $min, $max) = @{$range};
-    my $value = $self->$name;
-    if (!defined $value || ref $value || $value !~ /\A[1-9][0-9]{0,4}\z/smx || $value < $min || $value > $max) {
-      croak 'adapter port or timeout is outside its bounded integer range';
+    my ($self, $args) = @_;
+    for my $key (keys %{$args}) {
+        croak 'unsupported loopback adapter option' if $key ne 'port' && $key ne 'timeout' && $key ne 'attempt_seconds';
     }
-  }
-  return;
+    for my $range (['port', 1_024, 65_535], ['timeout', 1, 30], ['attempt_seconds', 1, 30]) {
+        my ($name, $min, $max) = @{$range};
+        my $value = $self->$name;
+        if (!defined $value || ref $value || $value !~ /\A[1-9][0-9]{0,4}\z/smx || $value < $min || $value > $max) {
+            croak 'adapter port or timeout is outside its bounded integer range';
+        }
+    }
+    return;
 }
 
 sub deliver {
-  my ($self, $claim, %args) = @_;
-  my $deadline = clock_gettime(CLOCK_MONOTONIC) + $self->attempt_seconds;
-  for my $key (keys %args) {
-    croak 'unsupported delivery argument' if $key ne 'deadline';
-  }
-  if (exists $args{deadline}) {
-    my $limit = $args{deadline};
-    croak 'delivery deadline must be a finite nonnegative monotonic time'
-      if !defined $limit || ref $limit || !looks_like_number($limit) || !isfinite($limit) || $limit < 0;
-    if ($limit < $deadline) { $deadline = $limit; }
-  }
-  if (ref $claim ne 'HASH' || !blessed($claim->{message}) || !$claim->{message}->isa('Overnet::Mail::RawMessage')) {
-    croak 'delivery requires a single-recipient claim with RawMessage';
-  }
-  my $envelope = Overnet::Mail::Envelope->new(sender => $claim->{sender}, recipients => [$claim->{recipient}]);
-  my $raw      = $claim->{message}->raw_bytes;
-  return _result('permanent', 'message_size') if length($raw) > 10_485_760;
+    my ($self, $claim, %args) = @_;
+    my $deadline = clock_gettime(CLOCK_MONOTONIC) + $self->attempt_seconds;
+    for my $key (keys %args) {
+        croak 'unsupported delivery argument' if $key ne 'deadline';
+    }
+    if (exists $args{deadline}) {
+        my $limit = $args{deadline};
+        croak 'delivery deadline must be a finite nonnegative monotonic time'
+            if !defined $limit || ref $limit || !looks_like_number($limit) || !isfinite($limit) || $limit < 0;
+        if ($limit < $deadline) { $deadline = $limit; }
+    }
+    if (ref $claim ne 'HASH' || !blessed($claim->{message}) || !$claim->{message}->isa('Overnet::Mail::RawMessage')) {
+        croak 'delivery requires a single-recipient claim with RawMessage';
+    }
+    my $envelope = Overnet::Mail::Envelope->new(sender => $claim->{sender}, recipients => [$claim->{recipient}]);
+    my $raw      = $claim->{message}->raw_bytes;
+    return _result('permanent', 'message_size') if length($raw) > 10_485_760;
 
-  # Admission limits were applied before enqueue. Recheck every root field for privacy.
-  Overnet::Mail::Submission->check_stored_headers($claim->{message});
-  my $invalid = _wire_error($raw, $envelope);
-  return _result('permanent', $invalid) if defined $invalid;
+    # Admission limits were applied before enqueue. Recheck every root field for privacy.
+    Overnet::Mail::Submission->check_stored_headers($claim->{message});
+    my $invalid = _wire_error($raw, $envelope);
+    return _result('permanent', $invalid) if defined $invalid;
 
-  my $remaining = $deadline - clock_gettime(CLOCK_MONOTONIC);
-  return _result('transient', 'connect') if $remaining <= 0;
-  return Overnet::Mail::Transport::Attempt::run($deadline, sub { $self->_attempt($raw, $envelope, @_) });
+    my $remaining = $deadline - clock_gettime(CLOCK_MONOTONIC);
+    return _result('transient', 'connect') if $remaining <= 0;
+    return Overnet::Mail::Transport::Attempt::run($deadline, sub { $self->_attempt($raw, $envelope, @_) });
 }
 
 sub _attempt {
-  my ($self, $raw, $envelope, $report) = @_;
-  my $state = {stage => 'connect', uncertain => 0, report => $report};
-  my ($smtp, $result);
-  local $SIG{PIPE} = 'IGNORE';
-  my $ok = eval {
-    $smtp = Overnet::Mail::Transport::SMTPClient->new(
-      Host           => '127.0.0.1',
-      Port           => $self->port,
-      Timeout        => $self->timeout,
-      SendHello      => 0,
-      ExactAddresses => 1,
-      Debug          => 0,
-    );
-    $result = $smtp ? _exchange($smtp, $state, $raw, $envelope) : _result('transient', 'connect');
-    1;
-  };
-  if (!$ok) {
-    $result = _result($state->{uncertain} ? 'uncertain' : 'transient', $state->{stage});
-  }
+    my ($self, $raw, $envelope, $report) = @_;
+    my $state = {stage => 'connect', uncertain => 0, report => $report};
+    my ($smtp, $result);
+    local $SIG{PIPE} = 'IGNORE';
+    my $ok = eval {
+        $smtp = Overnet::Mail::Transport::SMTPClient->new(
+            Host           => '127.0.0.1',
+            Port           => $self->port,
+            Timeout        => $self->timeout,
+            SendHello      => 0,
+            ExactAddresses => 1,
+            Debug          => 0,
+        );
+        $result = $smtp ? _exchange($smtp, $state, $raw, $envelope) : _result('transient', 'connect');
+        1;
+    };
+    if (!$ok) {
+        $result = _result($state->{uncertain} ? 'uncertain' : 'transient', $state->{stage});
+    }
 
-  $report->($result);
+    $report->($result);
 
-  # Never QUIT/RSET a failed DATA stream: Net::Cmd may implicitly finish it.
-  if ($smtp && defined fileno $smtp) {
-    my $closed = eval { $smtp->close; 1 };
-    return $result if !$closed;
-  }
-  return $result;
+    # Never QUIT/RSET a failed DATA stream: Net::Cmd may implicitly finish it.
+    if ($smtp && defined fileno $smtp) {
+        my $closed = eval { $smtp->close; 1 };
+        return $result if !$closed;
+    }
+    return $result;
 }
 
 sub _wire_error {
-  my ($raw, $envelope) = @_;
-  return 'message_framing' if substr($raw, -2) ne "\r\n";
-  for my $line (split /\r\n/smx, $raw) {
-    return 'message_framing'     if $line =~ /[\r\n\x00]/smx;
-    return 'message_line_length' if length($line) > 998;
-  }
-  my ($headers) = split /\r\n\r\n/smx, $raw, 2;
-  return 'smtputf8_unsupported' if $headers =~ /[^\x00-\x7f]/smx;
-  for my $address ($envelope->sender, @{$envelope->recipients}) {
-    return 'envelope_path_length' if length($address) > 254;
-  }
-  return;
+    my ($raw, $envelope) = @_;
+    return 'message_framing' if substr($raw, -2) ne "\r\n";
+    for my $line (split /\r\n/smx, $raw) {
+        return 'message_framing'     if $line =~ /[\r\n\x00]/smx;
+        return 'message_line_length' if length($line) > 998;
+    }
+    my ($headers) = split /\r\n\r\n/smx, $raw, 2;
+    return 'smtputf8_unsupported' if $headers =~ /[^\x00-\x7f]/smx;
+    for my $address ($envelope->sender, @{$envelope->recipients}) {
+        return 'envelope_path_length' if length($address) > 254;
+    }
+    return;
 }
 
 sub _exchange {
-  my ($smtp, $state, $raw, $envelope) = @_;
-  return _failure($smtp, $state) if !$smtp->reply_complete || $smtp->code != 220;
-  _stage($state, 'hello');
-  my $hello = $smtp->hello('fixture.invalid');
-  return _failure($smtp, $state) if !$hello || !$smtp->reply_complete || $smtp->code != 250;
+    my ($smtp, $state, $raw, $envelope) = @_;
+    return _failure($smtp, $state) if !$smtp->reply_complete || $smtp->code != 220;
+    _stage($state, 'hello');
+    my $hello = $smtp->hello('fixture.invalid');
+    return _failure($smtp, $state) if !$hello || !$smtp->reply_complete || $smtp->code != 250;
 
-  my ($options, $invalid) = _mail_options($smtp, $raw);
-  return $invalid if $invalid;
-  _stage($state, 'mail');
-  my $mail = $smtp->mail($envelope->sender, %{$options});
-  return _failure($smtp, $state) if !$mail || !$smtp->reply_complete || $smtp->code != 250;
+    my ($options, $invalid) = _mail_options($smtp, $raw);
+    return $invalid if $invalid;
+    _stage($state, 'mail');
+    my $mail = $smtp->mail($envelope->sender, %{$options});
+    return _failure($smtp, $state) if !$mail || !$smtp->reply_complete || $smtp->code != 250;
 
-  _stage($state, 'recipient');
-  my $recipient = $smtp->recipient($envelope->recipients->[0]);
-  return _failure($smtp, $state) if !$recipient || !$smtp->reply_complete || $smtp->code !~ /\A25[012]\z/smx;
+    _stage($state, 'recipient');
+    my $recipient = $smtp->recipient($envelope->recipients->[0]);
+    return _failure($smtp, $state) if !$recipient || !$smtp->reply_complete || $smtp->code !~ /\A25[012]\z/smx;
 
-  _stage($state, 'data');
-  my $data = $smtp->data;
-  return _failure($smtp, $state) if !$data || !$smtp->reply_complete || $smtp->code != 354;
+    _stage($state, 'data');
+    my $data = $smtp->data;
+    return _failure($smtp, $state) if !$data || !$smtp->reply_complete || $smtp->code != 354;
 
-  _stage($state, 'body');
-  $state->{uncertain} = 1;
-  return _failure($smtp, $state) if !$smtp->datasend($raw);
-  _stage($state, 'final');
-  my $accepted = $smtp->dataend;
-  return _failure($smtp, $state) if !$accepted || !$smtp->reply_complete || $smtp->code != 250;
-  return _result('confirmed', 'final', 250);
+    _stage($state, 'body');
+    $state->{uncertain} = 1;
+    return _failure($smtp, $state) if !$smtp->datasend($raw);
+    _stage($state, 'final');
+    my $accepted = $smtp->dataend;
+    return _failure($smtp, $state) if !$accepted || !$smtp->reply_complete || $smtp->code != 250;
+    return _result('confirmed', 'final', 250);
 }
 
 sub _stage {
-  my ($state, $stage) = @_;
-  $state->{stage} = $stage;
-  $state->{report}->({stage => $stage});
-  return;
+    my ($state, $stage) = @_;
+    $state->{stage} = $stage;
+    $state->{report}->({stage => $stage});
+    return;
 }
 
 sub _mail_options {
-  my ($smtp, $raw) = @_;
-  my %options;
-  if ($raw =~ /[^\x00-\x7f]/smx) {
-    return (undef, _result('permanent', 'eight_bit_unsupported')) if !defined $smtp->supports('8BITMIME');
-    $options{Bits} = '8';
-  }
-  my $size = $smtp->supports('SIZE');
-  if (defined $size) {
-    return (undef, _result('transient', 'invalid_size_capability')) if $size !~ /\A[0-9]*\z/smx;
-    return (undef, _result('permanent', 'peer_size_limit')) if length($size) && $size > 0 && length($raw) > $size;
-    $options{Size} = length $raw;
-  }
-  return (\%options, undef);
+    my ($smtp, $raw) = @_;
+    my %options;
+    if ($raw =~ /[^\x00-\x7f]/smx) {
+        return (undef, _result('permanent', 'eight_bit_unsupported')) if !defined $smtp->supports('8BITMIME');
+        $options{Bits} = '8';
+    }
+    my $size = $smtp->supports('SIZE');
+    if (defined $size) {
+        return (undef, _result('transient', 'invalid_size_capability')) if $size !~ /\A[0-9]*\z/smx;
+        return (undef, _result('permanent', 'peer_size_limit')) if length($size) && $size > 0 && length($raw) > $size;
+        $options{Size} = length $raw;
+    }
+    return (\%options, undef);
 }
 
 sub _failure {
-  my ($smtp, $state) = @_;
-  my $code = $smtp->code;
-  if ($smtp->reply_complete && $code =~ /\A[45][0-9]{2}\z/smx) {
-    return _result($code < 500 ? 'transient' : 'permanent', $state->{stage}, 0 + $code);
-  }
-  return _result($state->{uncertain} ? 'uncertain' : 'transient', $state->{stage});
+    my ($smtp, $state) = @_;
+    my $code = $smtp->code;
+    if ($smtp->reply_complete && $code =~ /\A[45][0-9]{2}\z/smx) {
+        return _result($code < 500 ? 'transient' : 'permanent', $state->{stage}, 0 + $code);
+    }
+    return _result($state->{uncertain} ? 'uncertain' : 'transient', $state->{stage});
 }
 
 sub _result {
-  my ($outcome, $stage, $code) = @_;
-  return {outcome => $outcome, stage => $stage, smtp_code => $code};
+    my ($outcome, $stage, $code) = @_;
+    return {outcome => $outcome, stage => $stage, smtp_code => $code};
 }
 
 1;

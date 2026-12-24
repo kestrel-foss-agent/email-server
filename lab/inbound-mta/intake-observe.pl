@@ -1,8 +1,8 @@
 #!/usr/bin/env perl
 # Test evidence only. The real intake independently validates and delivers.
 use v5.40;
-use Digest::SHA qw(sha256_hex);
-use JSON::PP qw(encode_json);
+use Digest::SHA                       qw(sha256_hex);
+use JSON::PP                          qw(encode_json);
 use Overnet::Adapter::Postfix::Intake ();
 binmode STDIN;
 my $raw = do { local $/; <STDIN> };

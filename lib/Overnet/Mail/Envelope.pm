@@ -14,47 +14,47 @@ has max_recipients    => (is => 'ro', default  => sub { return 1_000 });
 has max_address_bytes => (is => 'ro', default  => sub { return 1_024 });
 
 sub BUILD {
-  my ($self) = @_;
-  for my $name (qw(max_recipients max_address_bytes)) {
-    my $limit = $self->$name;
-    if (!defined $limit || ref $limit || $limit !~ /\A[1-9][0-9]*\z/smx) {
-      croak "$name must be a positive integer";
+    my ($self) = @_;
+    for my $name (qw(max_recipients max_address_bytes)) {
+        my $limit = $self->$name;
+        if (!defined $limit || ref $limit || $limit !~ /\A[1-9][0-9]*\z/smx) {
+            croak "$name must be a positive integer";
+        }
     }
-  }
-  my $recipients = $self->_recipient_values;
-  if (ref $recipients ne 'ARRAY' || !@{$recipients}) {
-    croak 'recipients must be a nonempty array';
-  }
-  if (@{$recipients} > $self->max_recipients) {
-    croak 'recipient count exceeds max_recipients';
-  }
-  $self->{sender}            = _address($self->sender, 1, $self->max_address_bytes);
-  $self->{_recipient_values} = [map { _address($_, 0, $self->max_address_bytes) } @{$recipients}];
-  return;
+    my $recipients = $self->_recipient_values;
+    if (ref $recipients ne 'ARRAY' || !@{$recipients}) {
+        croak 'recipients must be a nonempty array';
+    }
+    if (@{$recipients} > $self->max_recipients) {
+        croak 'recipient count exceeds max_recipients';
+    }
+    $self->{sender}            = _address($self->sender, 1, $self->max_address_bytes);
+    $self->{_recipient_values} = [map { _address($_, 0, $self->max_address_bytes) } @{$recipients}];
+    return;
 }
 
 sub recipients {
-  my ($self) = @_;
-  return [@{$self->_recipient_values}];
+    my ($self) = @_;
+    return [@{$self->_recipient_values}];
 }
 
 sub _address {
-  my ($value, $allow_null, $limit) = @_;
-  if (!defined $value || ref $value) {
-    croak 'envelope address must be a scalar string';
-  }
-  return q{} if $allow_null && $value eq q{};
-  if (length($value) > $limit) {
-    croak 'envelope address exceeds max_address_bytes';
-  }
-  if ($value =~ /[^\x20-\x7e]/smx) {
-    croak 'envelope addresses must be printable ASCII; SMTPUTF8 is not supported yet';
-  }
-  my $parsed = Email::Address::XS->parse_bare_address($value);
-  if (!$parsed->is_valid) {
-    croak 'invalid bare envelope address';
-  }
-  return $parsed->address;
+    my ($value, $allow_null, $limit) = @_;
+    if (!defined $value || ref $value) {
+        croak 'envelope address must be a scalar string';
+    }
+    return q{} if $allow_null && $value eq q{};
+    if (length($value) > $limit) {
+        croak 'envelope address exceeds max_address_bytes';
+    }
+    if ($value =~ /[^\x20-\x7e]/smx) {
+        croak 'envelope addresses must be printable ASCII; SMTPUTF8 is not supported yet';
+    }
+    my $parsed = Email::Address::XS->parse_bare_address($value);
+    if (!$parsed->is_valid) {
+        croak 'invalid bare envelope address';
+    }
+    return $parsed->address;
 }
 
 1;

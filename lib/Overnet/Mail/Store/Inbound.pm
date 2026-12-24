@@ -14,79 +14,79 @@ our $VERSION = '0.001';
 requires qw(_dbh _transaction _mailbox_state _receipt_message _receive_message);
 
 sub _deploy_recipient_routes {
-  my ($self) = @_;
-  $self->_dbh->do(<<'ROUTES');
+    my ($self) = @_;
+    $self->_dbh->do(<<'ROUTES');
 CREATE TABLE recipient_routes (
       recipient TEXT NOT NULL PRIMARY KEY,
       mailbox_id TEXT NOT NULL REFERENCES mailboxes(mailbox_id)
 )
 ROUTES
-  return;
+    return;
 }
 
 sub register_recipient {
-  my ($self, %args) = @_;
-  _routing_token($args{mailbox_id});
-  my $recipient = _recipient($args{recipient});
-  return $self->_transaction(
-    sub {
-      my $dbh = $self->_dbh;
-      my $existing =
-        $dbh->selectrow_array('SELECT mailbox_id FROM recipient_routes WHERE recipient = ?', undef, $recipient);
-      if (defined $existing) {
-        croak 'recipient route already belongs to another mailbox' if $existing ne $args{mailbox_id};
-      } else {
-        croak 'recipient route requires an existing mailbox' if !$self->_mailbox_state($args{mailbox_id});
-        $dbh->do('INSERT INTO recipient_routes (recipient, mailbox_id) VALUES (?, ?)',
-          undef, $recipient, $args{mailbox_id});
-      }
-      return {recipient => $recipient, mailbox_id => $args{mailbox_id}};
-    }
-  );
+    my ($self, %args) = @_;
+    _routing_token($args{mailbox_id});
+    my $recipient = _recipient($args{recipient});
+    return $self->_transaction(
+        sub {
+            my $dbh = $self->_dbh;
+            my $existing =
+                $dbh->selectrow_array('SELECT mailbox_id FROM recipient_routes WHERE recipient = ?', undef, $recipient);
+            if (defined $existing) {
+                croak 'recipient route already belongs to another mailbox' if $existing ne $args{mailbox_id};
+            } else {
+                croak 'recipient route requires an existing mailbox' if !$self->_mailbox_state($args{mailbox_id});
+                $dbh->do('INSERT INTO recipient_routes (recipient, mailbox_id) VALUES (?, ?)',
+                    undef, $recipient, $args{mailbox_id});
+            }
+            return {recipient => $recipient, mailbox_id => $args{mailbox_id}};
+        }
+    );
 }
 
 sub receive_delivery {
-  my ($self, %args) = @_;
+    my ($self, %args) = @_;
 
-  # A transport cannot override the recipient route or receipt namespace.
-  my %allowed = map { $_ => 1 } qw(source_id idempotency_key recipient message received_at);
-  for my $name (keys %args) {
-    croak 'unsupported inbound delivery argument' if !$allowed{$name};
-  }
-  _routing_token($args{source_id});
-  my $recipient = _recipient($args{recipient});
-  my $message   = $self->_receipt_message(\%args);
-
-  # Force string encoding so Perl numeric flags cannot split a token identity.
-  my $namespace = sha256_hex(JSON->new->encode([q{} . $args{source_id}, $recipient]));
-  return $self->_transaction(
-    sub {
-      my $mailbox =
-        $self->_dbh->selectrow_array('SELECT mailbox_id FROM recipient_routes WHERE recipient = ?', undef, $recipient);
-      return {status => 'unknown_recipient'}                   if !defined $mailbox;
-      croak 'stored recipient route refers to missing mailbox' if !$self->_mailbox_state($mailbox);
-      my $receipt = $self->_receive_message({%args, mailbox_id => $mailbox}, $message, $namespace);
-      return {status => 'received', receipt => $receipt};
+    # A transport cannot override the recipient route or receipt namespace.
+    my %allowed = map { $_ => 1 } qw(source_id idempotency_key recipient message received_at);
+    for my $name (keys %args) {
+        croak 'unsupported inbound delivery argument' if !$allowed{$name};
     }
-  );
+    _routing_token($args{source_id});
+    my $recipient = _recipient($args{recipient});
+    my $message   = $self->_receipt_message(\%args);
+
+    # Force string encoding so Perl numeric flags cannot split a token identity.
+    my $namespace = sha256_hex(JSON->new->encode([q{} . $args{source_id}, $recipient]));
+    return $self->_transaction(
+        sub {
+            my $mailbox = $self->_dbh->selectrow_array('SELECT mailbox_id FROM recipient_routes WHERE recipient = ?',
+                undef, $recipient);
+            return {status => 'unknown_recipient'}                   if !defined $mailbox;
+            croak 'stored recipient route refers to missing mailbox' if !$self->_mailbox_state($mailbox);
+            my $receipt = $self->_receive_message({%args, mailbox_id => $mailbox}, $message, $namespace);
+            return {status => 'received', receipt => $receipt};
+        }
+    );
 }
 
 sub _recipient {
-  my ($value) = @_;
+    my ($value) = @_;
 
-  # Reuse the maintained envelope parser and its ASCII/input-size contract.
-  my $envelope = Overnet::Mail::Envelope->new(sender => q{}, recipients => [$value]);
-  my $parsed   = Email::Address::XS->parse_bare_address($envelope->recipients->[0]);
-  $parsed->host(lc $parsed->host);
-  return $parsed->address;
+    # Reuse the maintained envelope parser and its ASCII/input-size contract.
+    my $envelope = Overnet::Mail::Envelope->new(sender => q{}, recipients => [$value]);
+    my $parsed   = Email::Address::XS->parse_bare_address($envelope->recipients->[0]);
+    $parsed->host(lc $parsed->host);
+    return $parsed->address;
 }
 
 sub _routing_token {
-  my ($value) = @_;
-  if (!defined $value || ref $value || $value !~ /\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/smx) {
-    croak 'routing identity must be a bounded ASCII token';
-  }
-  return;
+    my ($value) = @_;
+    if (!defined $value || ref $value || $value !~ /\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/smx) {
+        croak 'routing identity must be a bounded ASCII token';
+    }
+    return;
 }
 
 1;

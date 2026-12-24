@@ -22,15 +22,15 @@ printf '%s %s | coverage=%s floors=%s/%s/%s mutation=%s survivors=%s\n' \
 if [[ "$name" == "${FAIL_TOOL-}" ]]; then exit 31; fi
 SHELL
 for my $name (qw(perl prove perlcritic make)) {
-  write_file("$root/bin/$name", $double);
-  chmod 0755, "$root/bin/$name" or die "chmod command double: $!";
+    write_file("$root/bin/$name", $double);
+    chmod 0755, "$root/bin/$name" or die "chmod command double: $!";
 }
 
 my ($status, $log) = run_case('coverage');
 is $status, 0, 'coverage wrapper succeeds when tools succeed';
 like $log, qr/perl -e require Devel::Cover; require Devel::Cover::DB/, 'coverage loads required tools first';
 like $log, qr/prove -lv xt\/author\/devel-cover[.]t \| coverage=1 floors=95\/85\/100/,
-  'wrapper forces coverage collection and floors';
+    'wrapper forces coverage collection and floors';
 
 ($status, $log) = run_case('coverage', FAIL_TOOL => 'perl');
 is $status, 31, 'missing coverage dependency fails closed';
@@ -44,15 +44,15 @@ is $status, 31, 'critic failure is propagated';
 unlike $log, qr/^prove /m, 'author suite does not conceal a preceding critic failure';
 
 for my $targets (q{}, '   ', 'lib/Absent.pm', '../outside.pm', 'lib/../outside.pm', 'lib/*.pm') {
-  ($status, $log) = run_case('mutation', OVERNET_MUTATION_FILES => $targets);
-  ok $status != 0, "mutation refuses invalid target list [$targets]";
-  unlike $log, qr/^prove /m, 'invalid targets cannot turn into a skipped-success template run';
+    ($status, $log) = run_case('mutation', OVERNET_MUTATION_FILES => $targets);
+    ok $status != 0, "mutation refuses invalid target list [$targets]";
+    unlike $log, qr/^prove /m, 'invalid targets cannot turn into a skipped-success template run';
 }
 
 ($status, $log) = run_case('mutation', OVERNET_MUTATION_FILES => 'lib/Overnet/Mail.pm');
 is $status, 0, 'valid explicit mutation target reaches the gate';
 like $log, qr/prove -lv xt\/author\/mutation[.]t .*mutation=1 survivors=0/,
-  'mutation is enabled with zero survivor tolerance';
+    'mutation is enabled with zero survivor tolerance';
 
 ($status, $log) = run_case('unknown');
 is $status, 2, 'unknown check is rejected';
@@ -64,27 +64,27 @@ unlike $log, qr/^prove /m, 'a later test command cannot mask make failure';
 done_testing;
 
 sub run_case {
-  my ($gate, %env) = @_;
-  local %ENV = %ENV;
-  delete @ENV{qw(FAIL_TOOL OVERNET_MUTATION_FILES)};
-  @ENV{keys %env}                      = values %env;
-  $ENV{PATH}                           = "$root/bin:$ENV{PATH}";
-  $ENV{RUNNER_LOG}                     = "$root/commands.log";
-  $ENV{OVERNET_COVERAGE_MIN_STATEMENT} = 0;
-  $ENV{OVERNET_MUTATION_MAX_SURVIVORS} = 99;
-  write_file($ENV{RUNNER_LOG}, q{});
-  my $status = system('bash', "$root/scripts/check.sh", $gate);
-  open my $handle, '<', $ENV{RUNNER_LOG} or die "read command log: $!";
-  local $/;
-  my $log = <$handle>;
-  close $handle or die "close command log: $!";
-  return ($status >> 8, $log);
+    my ($gate, %env) = @_;
+    local %ENV = %ENV;
+    delete @ENV{qw(FAIL_TOOL OVERNET_MUTATION_FILES)};
+    @ENV{keys %env}                      = values %env;
+    $ENV{PATH}                           = "$root/bin:$ENV{PATH}";
+    $ENV{RUNNER_LOG}                     = "$root/commands.log";
+    $ENV{OVERNET_COVERAGE_MIN_STATEMENT} = 0;
+    $ENV{OVERNET_MUTATION_MAX_SURVIVORS} = 99;
+    write_file($ENV{RUNNER_LOG}, q{});
+    my $status = system('bash', "$root/scripts/check.sh", $gate);
+    open my $handle, '<', $ENV{RUNNER_LOG} or die "read command log: $!";
+    local $/;
+    my $log = <$handle>;
+    close $handle or die "close command log: $!";
+    return ($status >> 8, $log);
 }
 
 sub write_file {
-  my ($path, $content) = @_;
-  open my $handle, '>', $path or die "write $path: $!";
-  print {$handle} $content;
-  close $handle or die "close $path: $!";
-  return;
+    my ($path, $content) = @_;
+    open my $handle, '>', $path or die "write $path: $!";
+    print {$handle} $content;
+    close $handle or die "close $path: $!";
+    return;
 }

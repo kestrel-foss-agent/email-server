@@ -32,9 +32,9 @@ ok system('bash', "$root/scripts/check.sh", 'dist') != 0, 'missing listed source
 done_testing;
 
 sub write_file {
-  my ($path, $content) = @_;
-  open my $handle, '>', $path or die "write $path: $!";
-  print {$handle} $content;
-  close $handle or die "close $path: $!";
-  return;
+    my ($path, $content) = @_;
+    open my $handle, '>', $path or die "write $path: $!";
+    print {$handle} $content;
+    close $handle or die "close $path: $!";
+    return;
 }

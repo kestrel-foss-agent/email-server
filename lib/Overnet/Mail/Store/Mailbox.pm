@@ -11,23 +11,23 @@ our $VERSION = '0.001';
 requires qw(_dbh _transaction _item _store_content _content _insert_id);
 
 sub _deploy_mailbox_tables {
-  my ($self, $primary_key, $integer) = @_;
-  my $dbh = $self->_dbh;
-  $dbh->do(<<"ALLOCATOR");
+    my ($self, $primary_key, $integer) = @_;
+    my $dbh = $self->_dbh;
+    $dbh->do(<<"ALLOCATOR");
 CREATE TABLE mailbox_uidvalidity (
       singleton $integer PRIMARY KEY CHECK(singleton = 1),
       next_value $integer NOT NULL CHECK(next_value BETWEEN 1 AND 4294967296)
 )
 ALLOCATOR
-  $dbh->do('INSERT INTO mailbox_uidvalidity (singleton, next_value) VALUES (1, 1)');
-  $dbh->do(<<"MAILBOXES");
+    $dbh->do('INSERT INTO mailbox_uidvalidity (singleton, next_value) VALUES (1, 1)');
+    $dbh->do(<<"MAILBOXES");
 CREATE TABLE mailboxes (
       mailbox_id TEXT NOT NULL PRIMARY KEY,
       uidvalidity $integer NOT NULL UNIQUE CHECK(uidvalidity BETWEEN 1 AND 4294967295),
       uidnext $integer NOT NULL CHECK(uidnext BETWEEN 1 AND 4294967295)
 )
 MAILBOXES
-  $dbh->do(<<"ENTRIES");
+    $dbh->do(<<"ENTRIES");
 CREATE TABLE mailbox_entries (
       entry_id $primary_key CHECK(entry_id BETWEEN 1 AND 999999999999999999),
       mailbox_id TEXT NOT NULL REFERENCES mailboxes(mailbox_id),
@@ -41,191 +41,192 @@ CREATE TABLE mailbox_entries (
       UNIQUE(mailbox_id, uid)
 )
 ENTRIES
-  $dbh->do('CREATE INDEX mailbox_entries_cursor ON mailbox_entries(mailbox_id, entry_id)');
-  $dbh->do('CREATE INDEX mailbox_entries_content ON mailbox_entries(content_sha256)');
-  return;
+    $dbh->do('CREATE INDEX mailbox_entries_cursor ON mailbox_entries(mailbox_id, entry_id)');
+    $dbh->do('CREATE INDEX mailbox_entries_content ON mailbox_entries(content_sha256)');
+    return;
 }
 
 sub receive_message {
-  my ($self, %args) = @_;
-  _mailbox_token($args{mailbox_id});
-  my $message = $self->_receipt_message(\%args);
-  return $self->_transaction(sub { return $self->_receive_message(\%args, $message, 'direct') });
+    my ($self, %args) = @_;
+    _mailbox_token($args{mailbox_id});
+    my $message = $self->_receipt_message(\%args);
+    return $self->_transaction(sub { return $self->_receive_message(\%args, $message, 'direct') });
 }
 
 sub _receipt_message {
-  my ($self, $args) = @_;
-  _mailbox_token($args->{idempotency_key});
-  _mailbox_integer($args->{received_at}, 0, 9_999_999_999);
-  if (!blessed($args->{message}) || !$args->{message}->isa('Overnet::Mail::RawMessage')) {
-    croak 'receive_message requires a RawMessage';
-  }
-  my ($message) = $self->_item($args->{message});
-  return $message;
+    my ($self, $args) = @_;
+    _mailbox_token($args->{idempotency_key});
+    _mailbox_integer($args->{received_at}, 0, 9_999_999_999);
+    if (!blessed($args->{message}) || !$args->{message}->isa('Overnet::Mail::RawMessage')) {
+        croak 'receive_message requires a RawMessage';
+    }
+    my ($message) = $self->_item($args->{message});
+    return $message;
 }
 
 sub _receive_message {
-  my ($self, $args, $message, $namespace) = @_;
-  my $dbh      = $self->_dbh;
-  my $existing = $dbh->selectrow_hashref(
+    my ($self, $args, $message, $namespace) = @_;
+    my $dbh      = $self->_dbh;
+    my $existing = $dbh->selectrow_hashref(
 'SELECT entry_id, content_sha256, received_at FROM mailbox_entries WHERE mailbox_id = ? AND receipt_namespace = ? AND idempotency_key = ?',
-    undef, $args->{mailbox_id}, $namespace, $args->{idempotency_key},
-  );
-  if ($existing) {
-    my $stored = $self->_content($existing->{content_sha256});
-    if ($existing->{content_sha256} ne $message->content_sha256 || $stored->raw_bytes ne $message->raw_bytes) {
-      croak 'mailbox idempotency key conflicts with received message';
+        undef, $args->{mailbox_id}, $namespace, $args->{idempotency_key},
+    );
+    if ($existing) {
+        my $stored = $self->_content($existing->{content_sha256});
+        if ($existing->{content_sha256} ne $message->content_sha256 || $stored->raw_bytes ne $message->raw_bytes) {
+            croak 'mailbox idempotency key conflicts with received message';
+        }
+        return $existing;
     }
-    return $existing;
-  }
-  my $state = $self->_ensure_mailbox($args->{mailbox_id});
-  my $uid   = $state->{uidnext};
-  croak 'mailbox UID space exhausted' if $uid == 4_294_967_295;
-  $dbh->do('UPDATE mailboxes SET uidnext = uidnext + 1 WHERE mailbox_id = ?', undef, $args->{mailbox_id});
-  $self->_store_content($message);
-  $dbh->do(
+    my $state = $self->_ensure_mailbox($args->{mailbox_id});
+    my $uid   = $state->{uidnext};
+    croak 'mailbox UID space exhausted' if $uid == 4_294_967_295;
+    $dbh->do('UPDATE mailboxes SET uidnext = uidnext + 1 WHERE mailbox_id = ?', undef, $args->{mailbox_id});
+    $self->_store_content($message);
+    $dbh->do(
 'INSERT INTO mailbox_entries (mailbox_id, uid, receipt_namespace, idempotency_key, content_sha256, received_at) VALUES (?, ?, ?, ?, ?, ?)',
-    undef,
-    $args->{mailbox_id},
-    $uid,
-    $namespace,
-    $args->{idempotency_key},
-    $message->content_sha256,
-    $args->{received_at},
-  );
-  return {
-    entry_id       => $self->_insert_id('mailbox_entries', 'entry_id'),
-    content_sha256 => $message->content_sha256,
-    received_at    => $args->{received_at},
-  };
+        undef,
+        $args->{mailbox_id},
+        $uid,
+        $namespace,
+        $args->{idempotency_key},
+        $message->content_sha256,
+        $args->{received_at},
+    );
+    return {
+        entry_id       => $self->_insert_id('mailbox_entries', 'entry_id'),
+        content_sha256 => $message->content_sha256,
+        received_at    => $args->{received_at},
+    };
 }
 
 sub mailbox_entries {
-  my ($self, %args) = @_;
-  _mailbox_token($args{mailbox_id});
-  my $after = exists $args{after_entry_id} ? $args{after_entry_id} : 0;
-  my $limit = exists $args{limit}          ? $args{limit}          : 100;
-  _mailbox_integer($after, 0, 999_999_999_999_999_999);
-  _mailbox_integer($limit, 1, 1_000);
-  return $self->_transaction(
-    sub {
-      return $self->_dbh->selectall_arrayref(
+    my ($self, %args) = @_;
+    _mailbox_token($args{mailbox_id});
+    my $after = exists $args{after_entry_id} ? $args{after_entry_id} : 0;
+    my $limit = exists $args{limit}          ? $args{limit}          : 100;
+    _mailbox_integer($after, 0, 999_999_999_999_999_999);
+    _mailbox_integer($limit, 1, 1_000);
+    return $self->_transaction(
+        sub {
+            return $self->_dbh->selectall_arrayref(
 'SELECT entry_id, content_sha256, received_at FROM mailbox_entries WHERE mailbox_id = ? AND entry_id > ? ORDER BY entry_id LIMIT ?',
-        {Slice => {}}, $args{mailbox_id}, $after, $limit,
-      );
-    }
-  );
+                {Slice => {}}, $args{mailbox_id}, $after, $limit,
+            );
+        }
+    );
 }
 
 sub load_mailbox_entry {
-  my ($self, %args) = @_;
-  _mailbox_token($args{mailbox_id});
-  _mailbox_integer($args{entry_id}, 1, 999_999_999_999_999_999);
-  return $self->_transaction(
-    sub {
-      my $row = $self->_dbh->selectrow_hashref(
-        'SELECT entry_id, content_sha256, received_at FROM mailbox_entries WHERE mailbox_id = ? AND entry_id = ?',
-        undef, $args{mailbox_id}, $args{entry_id},);
-      return if !$row;
-      return {%{$row}, message => $self->_content($row->{content_sha256})};
-    }
-  );
+    my ($self, %args) = @_;
+    _mailbox_token($args{mailbox_id});
+    _mailbox_integer($args{entry_id}, 1, 999_999_999_999_999_999);
+    return $self->_transaction(
+        sub {
+            my $row = $self->_dbh->selectrow_hashref(
+'SELECT entry_id, content_sha256, received_at FROM mailbox_entries WHERE mailbox_id = ? AND entry_id = ?',
+                undef, $args{mailbox_id}, $args{entry_id},
+            );
+            return if !$row;
+            return {%{$row}, message => $self->_content($row->{content_sha256})};
+        }
+    );
 }
 
 sub ensure_mailbox {
-  my ($self, %args) = @_;
-  _mailbox_token($args{mailbox_id});
-  return $self->_transaction(
-    sub {
-      $self->_ensure_mailbox($args{mailbox_id});
-      return $self->_mailbox_state($args{mailbox_id});
-    }
-  );
+    my ($self, %args) = @_;
+    _mailbox_token($args{mailbox_id});
+    return $self->_transaction(
+        sub {
+            $self->_ensure_mailbox($args{mailbox_id});
+            return $self->_mailbox_state($args{mailbox_id});
+        }
+    );
 }
 
 sub _ensure_mailbox {
-  my ($self, $mailbox) = @_;
-  my $state =
-    $self->_dbh->selectrow_hashref('SELECT uidvalidity, uidnext FROM mailboxes WHERE mailbox_id = ?', undef, $mailbox,);
-  return $state if $state;
-  my $dbh      = $self->_dbh;
-  my $validity = $dbh->selectrow_array('SELECT next_value FROM mailbox_uidvalidity WHERE singleton = 1');
-  croak 'mailbox UIDVALIDITY space exhausted' if $validity > 4_294_967_295;
-  $dbh->do('UPDATE mailbox_uidvalidity SET next_value = next_value + 1 WHERE singleton = 1');
-  $dbh->do('INSERT INTO mailboxes (mailbox_id, uidvalidity, uidnext) VALUES (?, ?, 1)', undef, $mailbox, $validity);
-  return {uidvalidity => $validity, uidnext => 1};
+    my ($self, $mailbox) = @_;
+    my $state = $self->_dbh->selectrow_hashref('SELECT uidvalidity, uidnext FROM mailboxes WHERE mailbox_id = ?',
+        undef, $mailbox,);
+    return $state if $state;
+    my $dbh      = $self->_dbh;
+    my $validity = $dbh->selectrow_array('SELECT next_value FROM mailbox_uidvalidity WHERE singleton = 1');
+    croak 'mailbox UIDVALIDITY space exhausted' if $validity > 4_294_967_295;
+    $dbh->do('UPDATE mailbox_uidvalidity SET next_value = next_value + 1 WHERE singleton = 1');
+    $dbh->do('INSERT INTO mailboxes (mailbox_id, uidvalidity, uidnext) VALUES (?, ?, 1)', undef, $mailbox, $validity);
+    return {uidvalidity => $validity, uidnext => 1};
 }
 
 sub mailbox_state {
-  my ($self, %args) = @_;
-  _mailbox_token($args{mailbox_id});
-  return $self->_transaction(sub { return $self->_mailbox_state($args{mailbox_id}) });
+    my ($self, %args) = @_;
+    _mailbox_token($args{mailbox_id});
+    return $self->_transaction(sub { return $self->_mailbox_state($args{mailbox_id}) });
 }
 
 sub _mailbox_state {
-  my ($self, $mailbox) = @_;
-  return $self->_dbh->selectrow_hashref(
+    my ($self, $mailbox) = @_;
+    return $self->_dbh->selectrow_hashref(
 'SELECT uidvalidity, uidnext, (SELECT COUNT(*) FROM mailbox_entries WHERE mailbox_id = ?) AS message_count FROM mailboxes WHERE mailbox_id = ?',
-    undef, $mailbox, $mailbox,
-  );
+        undef, $mailbox, $mailbox,
+    );
 }
 
 sub mailbox_uid_entries {
-  my ($self, %args) = @_;
-  _mailbox_token($args{mailbox_id});
-  my $after = exists $args{after_uid} ? $args{after_uid} : 0;
-  my $limit = exists $args{limit}     ? $args{limit}     : 100;
-  _mailbox_integer($after, 0, 4_294_967_295);
-  _mailbox_integer($limit, 1, 1_000);
-  return $self->_transaction(
-    sub {
-      return $self->_dbh->selectall_arrayref(
+    my ($self, %args) = @_;
+    _mailbox_token($args{mailbox_id});
+    my $after = exists $args{after_uid} ? $args{after_uid} : 0;
+    my $limit = exists $args{limit}     ? $args{limit}     : 100;
+    _mailbox_integer($after, 0, 4_294_967_295);
+    _mailbox_integer($limit, 1, 1_000);
+    return $self->_transaction(
+        sub {
+            return $self->_dbh->selectall_arrayref(
 'SELECT uid, entry_id, content_sha256, received_at FROM mailbox_entries WHERE mailbox_id = ? AND uid > ? ORDER BY uid LIMIT ?',
-        {Slice => {}}, $args{mailbox_id}, $after, $limit,
-      );
-    }
-  );
+                {Slice => {}}, $args{mailbox_id}, $after, $limit,
+            );
+        }
+    );
 }
 
 sub load_mailbox_uid {
-  my ($self, %args) = @_;
-  _mailbox_token($args{mailbox_id});
-  _mailbox_integer($args{uid}, 1, 4_294_967_295);
-  my $sql =
+    my ($self, %args) = @_;
+    _mailbox_token($args{mailbox_id});
+    _mailbox_integer($args{uid}, 1, 4_294_967_295);
+    my $sql =
 'SELECT e.uid, e.entry_id, e.content_sha256, e.received_at FROM mailbox_entries e WHERE e.mailbox_id = ? AND e.uid = ?';
-  my @bind = @args{qw(mailbox_id uid)};
-  if (exists $args{uidvalidity}) {
-    _mailbox_integer($args{uidvalidity}, 1, 4_294_967_295);
-    $sql .= ' AND EXISTS (SELECT 1 FROM mailboxes m WHERE m.mailbox_id = e.mailbox_id AND m.uidvalidity = ?)';
-    push @bind, $args{uidvalidity};
-  }
-  return $self->_transaction(
-    sub {
-      my $row = $self->_dbh->selectrow_hashref($sql, undef, @bind);
-      return if !$row;
-      return {%{$row}, message => $self->_content($row->{content_sha256})};
+    my @bind = @args{qw(mailbox_id uid)};
+    if (exists $args{uidvalidity}) {
+        _mailbox_integer($args{uidvalidity}, 1, 4_294_967_295);
+        $sql .= ' AND EXISTS (SELECT 1 FROM mailboxes m WHERE m.mailbox_id = e.mailbox_id AND m.uidvalidity = ?)';
+        push @bind, $args{uidvalidity};
     }
-  );
+    return $self->_transaction(
+        sub {
+            my $row = $self->_dbh->selectrow_hashref($sql, undef, @bind);
+            return if !$row;
+            return {%{$row}, message => $self->_content($row->{content_sha256})};
+        }
+    );
 }
 
 sub _mailbox_token {
-  my ($value) = @_;
-  if (!defined $value || ref $value || $value !~ /\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/smx) {
-    croak 'mailbox_id and idempotency_key must be bounded ASCII tokens';
-  }
-  return;
+    my ($value) = @_;
+    if (!defined $value || ref $value || $value !~ /\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/smx) {
+        croak 'mailbox_id and idempotency_key must be bounded ASCII tokens';
+    }
+    return;
 }
 
 sub _mailbox_integer {
-  my ($value, $min, $max) = @_;
-  if (!defined $value
-    || ref $value
-    || $value !~ /\A(?:0|[1-9][0-9]{0,17})\z/smx
-    || $value < $min
-    || $value > $max) {
-    croak 'mailbox argument must be a bounded canonical integer';
-  }
-  return;
+    my ($value, $min, $max) = @_;
+    if (  !defined $value
+        || ref $value
+        || $value !~ /\A(?:0|[1-9][0-9]{0,17})\z/smx
+        || $value < $min
+        || $value > $max) {
+        croak 'mailbox argument must be a bounded canonical integer';
+    }
+    return;
 }
 
 1;

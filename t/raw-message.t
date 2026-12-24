@@ -22,21 +22,21 @@ like dies { $message->max_bytes(999) },           qr/read-only/, 'limit accessor
 my $hashref = Overnet::Mail::RawMessage->new({raw_bytes => $original, max_bytes => length($original)});
 is $hashref->raw_bytes, $original, 'hashref constructor and exact size boundary accepted';
 like dies { Overnet::Mail::RawMessage->new(raw_bytes => $original, max_bytes => length($original) - 1) },
-  qr/exceeds max_bytes/, 'one byte over configured limit rejected';
+    qr/exceeds max_bytes/, 'one byte over configured limit rejected';
 for my $bad (undef, [], 0, -1, '1.5', q{}) {
-  like dies { Overnet::Mail::RawMessage->new(raw_bytes => $original, max_bytes => $bad) },
-    qr/max_bytes must be a positive integer/, 'invalid byte limit rejected';
+    like dies { Overnet::Mail::RawMessage->new(raw_bytes => $original, max_bytes => $bad) },
+        qr/max_bytes must be a positive integer/, 'invalid byte limit rejected';
 }
 for my $bad (undef, [], q{}) {
-  like dies { Overnet::Mail::RawMessage->new(raw_bytes => $bad) },
-    qr/nonempty octet string/, 'non-octet value rejected';
+    like dies { Overnet::Mail::RawMessage->new(raw_bytes => $bad) },
+        qr/nonempty octet string/, 'non-octet value rejected';
 }
 my $characters = "\x{100}";
 like dies { Overnet::Mail::RawMessage->new(raw_bytes => $characters) }, qr/encoded octets/, 'wide characters rejected';
 my $flagged_ascii = $original;
 utf8::upgrade($flagged_ascii);
 like dies { Overnet::Mail::RawMessage->new(raw_bytes => $flagged_ascii) }, qr/encoded octets/,
-  'flagged text requires explicit encoding';
+    'flagged text requires explicit encoding';
 like dies { Overnet::Mail::RawMessage->new }, qr/raw_bytes/, 'missing raw bytes rejected';
 
 my $opaque = Overnet::Mail::RawMessage->new(raw_bytes => 'opaque malformed MIME');
@@ -48,6 +48,6 @@ my $second = Overnet::Mail::RawMessage->new(raw_bytes => "Message-ID: <same\@exa
 ok $first->content_sha256 ne $second->content_sha256, 'duplicate RFC Message-ID does not merge different content';
 my $identical = Overnet::Mail::RawMessage->new(raw_bytes => $original);
 is $identical->content_sha256, $message->content_sha256,
-  'identical content has identical content hash without implying delivery deduplication';
+    'identical content has identical content hash without implying delivery deduplication';
 
 done_testing;

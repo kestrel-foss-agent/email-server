@@ -15,71 +15,71 @@ has max_header_bytes  => (is => 'ro', default  => sub { return 65_536 });
 has max_header_fields => (is => 'ro', default  => sub { return 200 });
 
 sub BUILD {
-  my ($self) = @_;
-  for my $pair ([message => 'Overnet::Mail::RawMessage'], [envelope => 'Overnet::Mail::Envelope']) {
-    my ($name, $class) = @{$pair};
-    my $value = $self->$name;
-    if (!blessed($value) || !$value->isa($class)) {
-      croak "$name must be a $class object";
+    my ($self) = @_;
+    for my $pair ([message => 'Overnet::Mail::RawMessage'], [envelope => 'Overnet::Mail::Envelope']) {
+        my ($name, $class) = @{$pair};
+        my $value = $self->$name;
+        if (!blessed($value) || !$value->isa($class)) {
+            croak "$name must be a $class object";
+        }
     }
-  }
-  for my $name (qw(max_header_bytes max_header_fields)) {
-    my $limit = $self->$name;
-    if (!defined $limit || ref $limit || $limit !~ /\A[1-9][0-9]*\z/smx) {
-      croak "$name must be a positive integer";
+    for my $name (qw(max_header_bytes max_header_fields)) {
+        my $limit = $self->$name;
+        if (!defined $limit || ref $limit || $limit !~ /\A[1-9][0-9]*\z/smx) {
+            croak "$name must be a positive integer";
+        }
     }
-  }
-  _validate_headers($self->message->raw_bytes, $self->max_header_bytes, $self->max_header_fields);
-  return;
+    _validate_headers($self->message->raw_bytes, $self->max_header_bytes, $self->max_header_fields);
+    return;
 }
 
 sub check_stored_headers {
-  my ($class, $message) = @_;
-  _validate_headers($message->raw_bytes, $message->size_bytes);
-  return;
+    my ($class, $message) = @_;
+    _validate_headers($message->raw_bytes, $message->size_bytes);
+    return;
 }
 
 sub _validate_headers {
-  my ($raw, $max_bytes, $max_fields) = @_;
-  my $scan_bytes = min(length($raw), $max_bytes + 4);
-  my $prefix     = substr $raw, 0, $scan_bytes;
-  my ($headers, $separator) = $prefix =~ /\A(.*?)(\r\n\r\n|\n\n)/smx;
-  if (!defined $separator && $scan_bytes < length $raw) {
-    croak 'outbound headers exceed max_header_bytes';
-  }
-  if (!defined $separator || !length $headers) {
-    croak 'outbound framing requires headers and an explicit blank separator';
-  }
-  if (length($headers) > $max_bytes) {
-    croak 'outbound headers exceed max_header_bytes';
-  }
-  my $newline = $separator eq "\r\n\r\n" ? "\r\n" : "\n";
-  my $fields  = 0;
-  my $start   = 0;
-  while ($start < length $headers) {
-    my $end = index($headers, $newline, $start);
-    if ($end < 0) { $end = length $headers; }
-    my $line = substr $headers, $start, $end - $start;
-    $start = $end + length $newline;
-    if ($line =~ /[\x00-\x08\x0a-\x1f\x7f]/smx) {
-      croak 'unsupported control byte or mixed newline in outbound headers';
+    my ($raw, $max_bytes, $max_fields) = @_;
+    my $scan_bytes = min(length($raw), $max_bytes + 4);
+    my $prefix     = substr $raw, 0, $scan_bytes;
+    my ($headers, $separator) = $prefix =~ /\A(.*?)(\r\n\r\n|\n\n)/smx;
+    if (!defined $separator && $scan_bytes < length $raw) {
+        croak 'outbound headers exceed max_header_bytes';
     }
-    if ($line =~ /\A[\x20\x09]/smx) {
-      croak 'orphan outbound header continuation' if !$fields;
-      next;
+    if (!defined $separator || !length $headers) {
+        croak 'outbound framing requires headers and an explicit blank separator';
     }
-    if ($line !~ /\A[\x21-\x39\x3b-\x7e]+:/smx) {
-      croak 'unsupported outbound header field framing';
+    if (length($headers) > $max_bytes) {
+        croak 'outbound headers exceed max_header_bytes';
     }
-    if ($line =~ /\A(?:Resent-)?Bcc:/ismx) {
-      croak 'outbound MIME must not contain Bcc or Resent-Bcc headers';
+    my $newline = $separator eq "\r\n\r\n" ? "\r\n" : "\n";
+    my $fields  = 0;
+    my $start   = 0;
+    while ($start < length $headers) {
+        my $end = index($headers, $newline, $start);
+        if ($end < 0) { $end = length $headers; }
+        my $line = substr $headers, $start, $end - $start;
+        $start = $end + length $newline;
+        if ($line =~ /[\x00-\x08\x0a-\x1f\x7f]/smx) {
+            croak 'unsupported control byte or mixed newline in outbound headers';
+        }
+        if ($line =~ /\A[\x20\x09]/smx) {
+            croak 'orphan outbound header continuation' if !$fields;
+            next;
+        }
+        if ($line !~ /\A[\x21-\x39\x3b-\x7e]+:/smx) {
+            croak 'unsupported outbound header field framing';
+        }
+        if ($line =~ /\A(?:Resent-)?Bcc:/ismx) {
+            croak 'outbound MIME must not contain Bcc or Resent-Bcc headers';
+        }
+        ++$fields;
+        if (defined $max_fields && $fields > $max_fields) {
+            croak 'outbound header count exceeds max_header_fields';
+        }
     }
-    ++$fields;
-    if (defined $max_fields && $fields > $max_fields) {
-      croak 'outbound header count exceeds max_header_fields';
-    }
-  }
-  return;
+    return;
 }
 
 1;

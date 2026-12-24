@@ -17,131 +17,131 @@ has lease_seconds      => (is => 'ro', default  => sub { return 300 });
 has settlement_seconds => (is => 'ro', default  => sub { return 5 });
 
 sub BUILD {
-  my ($self, $args) = @_;
-  my %allowed = map { $_ => 1 } qw(store transport clock retry_after lease_seconds settlement_seconds);
-  for my $key (keys %{$args}) {
-    croak 'unsupported delivery runner option' if !exists $allowed{$key};
-  }
-  for my $type (['store', 'Overnet::Mail::Store'], ['transport', 'Overnet::Mail::Transport::LoopbackSMTP']) {
-    my ($name, $class) = @{$type};
-    croak 'runner requires Store and LoopbackSMTP objects' if !blessed($self->$name) || !$self->$name->isa($class);
-  }
-  croak 'runner clock must be a callback' if ref $self->clock ne 'CODE';
-  _integer($self->retry_after,        1, 86_400);
-  _integer($self->lease_seconds,      1, 3_600);
-  _integer($self->settlement_seconds, 1, 30);
-  croak 'runner lease must exceed attempt, settlement and rounding budgets'
-    if $self->lease_seconds <= $self->transport->attempt_seconds + $self->settlement_seconds + 1;
-  return;
+    my ($self, $args) = @_;
+    my %allowed = map { $_ => 1 } qw(store transport clock retry_after lease_seconds settlement_seconds);
+    for my $key (keys %{$args}) {
+        croak 'unsupported delivery runner option' if !exists $allowed{$key};
+    }
+    for my $type (['store', 'Overnet::Mail::Store'], ['transport', 'Overnet::Mail::Transport::LoopbackSMTP']) {
+        my ($name, $class) = @{$type};
+        croak 'runner requires Store and LoopbackSMTP objects' if !blessed($self->$name) || !$self->$name->isa($class);
+    }
+    croak 'runner clock must be a callback' if ref $self->clock ne 'CODE';
+    _integer($self->retry_after,        1, 86_400);
+    _integer($self->lease_seconds,      1, 3_600);
+    _integer($self->settlement_seconds, 1, 30);
+    croak 'runner lease must exceed attempt, settlement and rounding budgets'
+        if $self->lease_seconds <= $self->transport->attempt_seconds + $self->settlement_seconds + 1;
+    return;
 }
 
 sub run_once {
-  my ($self, %args) = @_;
-  for my $key (keys %args) {
-    croak 'unsupported delivery runner argument' if $key ne 'mailbox_id';
-  }
+    my ($self, %args) = @_;
+    for my $key (keys %args) {
+        croak 'unsupported delivery runner argument' if $key ne 'mailbox_id';
+    }
 
-  # Anchor before the integer wall-clock callback and claim can consume time.
-  my $started = clock_gettime(CLOCK_MONOTONIC);
-  my $start   = $self->_now(0);
-  my $claim;
-  my $claimed = eval {
-    $claim = $self->store->claim_delivery(
-      mailbox_id    => $args{mailbox_id},
-      now           => $start,
-      lease_seconds => $self->lease_seconds,
-    );
-    1;
-  };
-  croak 'runner could not claim delivery' if !$claimed;
-  return {status => 'idle'}               if !$claim;
+    # Anchor before the integer wall-clock callback and claim can consume time.
+    my $started = clock_gettime(CLOCK_MONOTONIC);
+    my $start   = $self->_now(0);
+    my $claim;
+    my $claimed = eval {
+        $claim = $self->store->claim_delivery(
+            mailbox_id    => $args{mailbox_id},
+            now           => $start,
+            lease_seconds => $self->lease_seconds,
+        );
+        1;
+    };
+    croak 'runner could not claim delivery' if !$claimed;
+    return {status => 'idle'}               if !$claim;
 
-  # Copy the fence before handing a mutable claim hash to the transport.
-  my %fence = (mailbox_id => $args{mailbox_id}, delivery_id => $claim->{delivery_id}, attempt => $claim->{attempt});
-  my $result =
-    {status => 'unrecorded', delivery_id => $fence{delivery_id}, attempt => $fence{attempt}, outcome => undef};
-  my ($before, $deadline);
-  my $timed = eval { ($before, $deadline) = $self->_budget($claim->{lease_until}, $start, $started); 1 };
-  if (!$timed) {
-    $result->{error} = 'lease_unavailable';
+    # Copy the fence before handing a mutable claim hash to the transport.
+    my %fence = (mailbox_id => $args{mailbox_id}, delivery_id => $claim->{delivery_id}, attempt => $claim->{attempt});
+    my $result =
+        {status => 'unrecorded', delivery_id => $fence{delivery_id}, attempt => $fence{attempt}, outcome => undef};
+    my ($before, $deadline);
+    my $timed = eval { ($before, $deadline) = $self->_budget($claim->{lease_until}, $start, $started); 1 };
+    if (!$timed) {
+        $result->{error} = 'lease_unavailable';
+        return $result;
+    }
+
+    my $outcome;
+    my $sent = eval {
+        $outcome = _outcome($self->transport->deliver($claim, deadline => $deadline - $self->settlement_seconds));
+        1;
+    };
+    if (!$sent) {
+        $outcome = 'uncertain';
+    }
+    $result->{outcome} = $outcome;
+    my %retry = $outcome eq 'transient' || $outcome eq 'uncertain' ? (retry_after => $self->retry_after) : ();
+    my $finished;
+    my $recorded = eval {
+        $finished = $self->store->finish_delivery(
+            %fence,
+            now     => $self->_finish_time($before, $deadline),
+            outcome => $outcome,
+            %retry
+        );
+        1;
+    };
+    if (!$recorded) {
+        $result->{error} = 'completion_failed';
+        return $result;
+    }
+    $result->{status} = 'recorded';
+    $result->{state}  = $finished->{state};
     return $result;
-  }
-
-  my $outcome;
-  my $sent = eval {
-    $outcome = _outcome($self->transport->deliver($claim, deadline => $deadline - $self->settlement_seconds));
-    1;
-  };
-  if (!$sent) {
-    $outcome = 'uncertain';
-  }
-  $result->{outcome} = $outcome;
-  my %retry = $outcome eq 'transient' || $outcome eq 'uncertain' ? (retry_after => $self->retry_after) : ();
-  my $finished;
-  my $recorded = eval {
-    $finished = $self->store->finish_delivery(
-      %fence,
-      now     => $self->_finish_time($before, $deadline),
-      outcome => $outcome,
-      %retry
-    );
-    1;
-  };
-  if (!$recorded) {
-    $result->{error} = 'completion_failed';
-    return $result;
-  }
-  $result->{status} = 'recorded';
-  $result->{state}  = $finished->{state};
-  return $result;
 }
 
 sub _budget {
-  my ($self, $lease_until, $start, $started) = @_;
-  my $sampled = clock_gettime(CLOCK_MONOTONIC);
-  my $before  = $self->_now($start);
+    my ($self, $lease_until, $start, $started) = @_;
+    my $sampled = clock_gettime(CLOCK_MONOTONIC);
+    my $before  = $self->_now($start);
 
-  # A floor-rounded Unix clock can overstate remaining time by almost a second.
-  # Neither a slow claim nor a wall-clock rollback may restart that allowance.
-  my $deadline = $started + ($lease_until - $start) - 1;
-  my $observed = $sampled + ($lease_until - $before) - 1;
-  if ($observed < $deadline) { $deadline = $observed; }
-  my $remaining = $deadline - clock_gettime(CLOCK_MONOTONIC);
-  croak 'delivery lease has insufficient budget'
-    if $remaining < $self->transport->attempt_seconds + $self->settlement_seconds;
-  return ($before, $deadline);
+    # A floor-rounded Unix clock can overstate remaining time by almost a second.
+    # Neither a slow claim nor a wall-clock rollback may restart that allowance.
+    my $deadline = $started + ($lease_until - $start) - 1;
+    my $observed = $sampled + ($lease_until - $before) - 1;
+    if ($observed < $deadline) { $deadline = $observed; }
+    my $remaining = $deadline - clock_gettime(CLOCK_MONOTONIC);
+    croak 'delivery lease has insufficient budget'
+        if $remaining < $self->transport->attempt_seconds + $self->settlement_seconds;
+    return ($before, $deadline);
 }
 
 sub _finish_time {
-  my ($self, $before, $deadline) = @_;
-  my $now = $self->_now($before);
-  croak 'delivery lease budget expired' if clock_gettime(CLOCK_MONOTONIC) >= $deadline;
-  return $now;
+    my ($self, $before, $deadline) = @_;
+    my $now = $self->_now($before);
+    croak 'delivery lease budget expired' if clock_gettime(CLOCK_MONOTONIC) >= $deadline;
+    return $now;
 }
 
 sub _now {
-  my ($self, $minimum) = @_;
-  my $now;
-  my $ok = eval { $now = $self->clock->(); _integer($now, $minimum, 9_999_999_999); 1 };
-  croak 'runner clock failed or moved backwards' if !$ok;
-  return $now;
+    my ($self, $minimum) = @_;
+    my $now;
+    my $ok = eval { $now = $self->clock->(); _integer($now, $minimum, 9_999_999_999); 1 };
+    croak 'runner clock failed or moved backwards' if !$ok;
+    return $now;
 }
 
 sub _integer {
-  my ($value, $min, $max) = @_;
-  if (!defined $value || ref $value || $value !~ /\A(?:0|[1-9][0-9]{0,9})\z/smx || $value < $min || $value > $max) {
-    croak 'runner argument must be a bounded canonical integer';
-  }
-  return;
+    my ($value, $min, $max) = @_;
+    if (!defined $value || ref $value || $value !~ /\A(?:0|[1-9][0-9]{0,9})\z/smx || $value < $min || $value > $max) {
+        croak 'runner argument must be a bounded canonical integer';
+    }
+    return;
 }
 
 sub _outcome {
-  my ($report) = @_;
-  return 'uncertain' if ref $report ne 'HASH';
-  my $value = $report->{outcome};
-  my %valid = map { $_ => 1 } qw(confirmed permanent transient uncertain);
-  return 'uncertain' if !defined $value || ref $value || !exists $valid{$value};
-  return $value;
+    my ($report) = @_;
+    return 'uncertain' if ref $report ne 'HASH';
+    my $value = $report->{outcome};
+    my %valid = map { $_ => 1 } qw(confirmed permanent transient uncertain);
+    return 'uncertain' if !defined $value || ref $value || !exists $valid{$value};
+    return $value;
 }
 
 1;

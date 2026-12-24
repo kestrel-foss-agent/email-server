@@ -18,135 +18,136 @@ has dbh     => (is       => 'ro', required => 1);
 has _schema => (is       => 'ro', init_arg => undef);
 
 sub _open_storage {
-  my ($self) = @_;
-  my $dbh = $self->dbh;
-  croak 'Postgres store does not accept a SQLite path' if defined $self->path;
-  if (!blessed($dbh) || !$dbh->isa('DBI::db') || $dbh->{Driver}{Name} ne 'Pg' || !$dbh->{AutoCommit}) {
-    croak 'Postgres store requires an idle PostgreSQL DBI handle';
-  }
-  $dbh->{RaiseError}         = 1;
-  $dbh->{PrintError}         = 0;
-  $dbh->{ShowErrorStatement} = 0;
-  $dbh->{HandleError}        = sub { croak 'mail store database operation failed' };
-  $dbh->{pg_enable_utf8}     = 0;
-  $self->{_dbh}              = $dbh;
-  my $schema = $dbh->selectrow_array('SELECT current_schema()');
+    my ($self) = @_;
+    my $dbh = $self->dbh;
+    croak 'Postgres store does not accept a SQLite path' if defined $self->path;
+    if (!blessed($dbh) || !$dbh->isa('DBI::db') || $dbh->{Driver}{Name} ne 'Pg' || !$dbh->{AutoCommit}) {
+        croak 'Postgres store requires an idle PostgreSQL DBI handle';
+    }
+    $dbh->{RaiseError}         = 1;
+    $dbh->{PrintError}         = 0;
+    $dbh->{ShowErrorStatement} = 0;
+    $dbh->{HandleError}        = sub { croak 'mail store database operation failed' };
+    $dbh->{pg_enable_utf8}     = 0;
+    $self->{_dbh}              = $dbh;
+    my $schema = $dbh->selectrow_array('SELECT current_schema()');
 
-  if (!defined $schema || $schema !~ /\A[a-z][a-z0-9_]{0,62}\z/smx || $schema =~ /\Apg_/smx) {
-    croak 'Postgres store requires an application schema';
-  }
-  $self->{_schema} = $schema;
-  if ($dbh->selectrow_array('SHOW fsync') ne 'on' || $dbh->selectrow_array('SHOW full_page_writes') ne 'on') {
-    croak 'mail store durability settings unavailable';
-  }
-  $self->{_blob_store}     = Net::Blossom::Server::Backend::Postgres::BlobStore->new(dbh => $dbh);
-  $self->{_metadata_store} = Net::Blossom::Server::Backend::Postgres::MetadataStore->new(dbh => $dbh);
-  return;
+    if (!defined $schema || $schema !~ /\A[a-z][a-z0-9_]{0,62}\z/smx || $schema =~ /\Apg_/smx) {
+        croak 'Postgres store requires an application schema';
+    }
+    $self->{_schema} = $schema;
+    if ($dbh->selectrow_array('SHOW fsync') ne 'on' || $dbh->selectrow_array('SHOW full_page_writes') ne 'on') {
+        croak 'mail store durability settings unavailable';
+    }
+    $self->{_blob_store}     = Net::Blossom::Server::Backend::Postgres::BlobStore->new(dbh => $dbh);
+    $self->{_metadata_store} = Net::Blossom::Server::Backend::Postgres::MetadataStore->new(dbh => $dbh);
+    return;
 }
 
 around _transaction => sub {
-  my ($original, $self, $code) = @_;
-  return $self->$original(
-    sub {
-      my $dbh = $self->_dbh;
-      $dbh->do('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
-      $dbh->do(q{SET LOCAL synchronous_commit = 'on'});
-      $dbh->do(q{SET LOCAL lock_timeout = '2500ms'});
-      $dbh->do(q{SET LOCAL statement_timeout = '10000ms'});
-      $dbh->do('SET LOCAL search_path = ' . $dbh->quote_identifier($self->_schema) . ', pg_catalog, pg_temp');
+    my ($original, $self, $code) = @_;
+    return $self->$original(
+        sub {
+            my $dbh = $self->_dbh;
+            $dbh->do('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+            $dbh->do(q{SET LOCAL synchronous_commit = 'on'});
+            $dbh->do(q{SET LOCAL lock_timeout = '2500ms'});
+            $dbh->do(q{SET LOCAL statement_timeout = '10000ms'});
+            $dbh->do('SET LOCAL search_path = ' . $dbh->quote_identifier($self->_schema) . ', pg_catalog, pg_temp');
 
-      # One-key lock space is separate from Blossom's two-key content locks.
-      $dbh->do('SELECT pg_advisory_xact_lock(1330463049::bigint)');
-      return $code->();
-    }
-  );
+            # One-key lock space is separate from Blossom's two-key content locks.
+            $dbh->do('SELECT pg_advisory_xact_lock(1330463049::bigint)');
+            return $code->();
+        }
+    );
 };
 
 sub _initialize {
-  my ($self) = @_;
-  my $dbh = $self->_dbh;
-  $self->_validate_blossom_schema;
-  my $tables = $dbh->selectcol_arrayref(
+    my ($self) = @_;
+    my $dbh = $self->_dbh;
+    $self->_validate_blossom_schema;
+    my $tables = $dbh->selectcol_arrayref(
 q{SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = ? AND c.relkind IN ('r', 'v', 'm', 'f', 'p') ORDER BY c.relname},
-    undef, $self->_schema
-  );
-  my $unsafe = $dbh->selectrow_array(
-q{SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = ? AND (c.relpersistence != 'p' OR c.relkind IN ('v', 'm', 'f', 'p'))},
-    undef, $self->_schema
-  );
-  croak 'unsupported mail store durability' if $unsafe;
-  my @blossom  = qw(blossom_blob_data blossom_blobs blossom_owners);
-  my $expected = JSON->new->encode(\@blossom);
-
-  if (JSON->new->encode($tables) ne $expected) {
-    my @complete = (
-      @blossom,
-      qw(deliveries mailbox_entries mailbox_uidvalidity mailboxes messages overnet_mail_schema recipient_routes recipients submissions)
+        undef, $self->_schema
     );
-    croak 'unsupported mail store schema' if JSON->new->encode($tables) ne JSON->new->encode([sort @complete]);
-    my $versions = $dbh->selectcol_arrayref('SELECT version FROM overnet_mail_schema');
-    croak 'unsupported mail store schema' if @{$versions} != 1 || $versions->[0] != 4;
+    my $unsafe = $dbh->selectrow_array(
+q{SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = ? AND (c.relpersistence != 'p' OR c.relkind IN ('v', 'm', 'f', 'p'))},
+        undef, $self->_schema
+    );
+    croak 'unsupported mail store durability' if $unsafe;
+    my @blossom  = qw(blossom_blob_data blossom_blobs blossom_owners);
+    my $expected = JSON->new->encode(\@blossom);
+
+    if (JSON->new->encode($tables) ne $expected) {
+        my @complete = (
+            @blossom,
+            qw(deliveries mailbox_entries mailbox_uidvalidity mailboxes messages overnet_mail_schema recipient_routes recipients submissions)
+        );
+        croak 'unsupported mail store schema' if JSON->new->encode($tables) ne JSON->new->encode([sort @complete]);
+        my $versions = $dbh->selectcol_arrayref('SELECT version FROM overnet_mail_schema');
+        croak 'unsupported mail store schema' if @{$versions} != 1 || $versions->[0] != 4;
+        return;
+    }
+    $self->_deploy_mail_tables('BIGINT GENERATED ALWAYS AS IDENTITY (MAXVALUE 999999999999999999) PRIMARY KEY',
+        'BIGINT');
+    $dbh->do('CREATE TABLE overnet_mail_schema (version INTEGER PRIMARY KEY CHECK (version = 4))');
+    $dbh->do('INSERT INTO overnet_mail_schema (version) VALUES (4)');
     return;
-  }
-  $self->_deploy_mail_tables('BIGINT GENERATED ALWAYS AS IDENTITY (MAXVALUE 999999999999999999) PRIMARY KEY', 'BIGINT');
-  $dbh->do('CREATE TABLE overnet_mail_schema (version INTEGER PRIMARY KEY CHECK (version = 4))');
-  $dbh->do('INSERT INTO overnet_mail_schema (version) VALUES (4)');
-  return;
 }
 
 sub _validate_blossom_schema {
-  my ($self)  = @_;
-  my $dbh     = $self->_dbh;
-  my %columns = (
-    blossom_blob_data => 'storage_key:text,body_oid:oid',
-    blossom_blobs     => 'sha256:text,storage_key:text,size:bigint,type:text,uploaded:bigint',
-    blossom_owners    => 'pubkey:text,sha256:text,type:text,uploaded:bigint',
-  );
-  for my $table (sort keys %columns) {
-    my $row = $dbh->selectrow_hashref(
-q{SELECT c.relkind, c.relpersistence, string_agg(a.attname || ':' || format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum) AS columns, bool_and(a.attnotnull) AS required FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid WHERE n.nspname = ? AND c.relname = ? AND a.attnum > 0 AND NOT a.attisdropped GROUP BY c.relkind, c.relpersistence},
-      undef, $self->_schema, $table
+    my ($self)  = @_;
+    my $dbh     = $self->_dbh;
+    my %columns = (
+        blossom_blob_data => 'storage_key:text,body_oid:oid',
+        blossom_blobs     => 'sha256:text,storage_key:text,size:bigint,type:text,uploaded:bigint',
+        blossom_owners    => 'pubkey:text,sha256:text,type:text,uploaded:bigint',
     );
-    if (!$row
-      || $row->{relkind} ne 'r'
-      || $row->{relpersistence} ne 'p'
-      || !$row->{required}
-      || $row->{columns} ne $columns{$table}) {
-      croak 'unsupported Blossom PostgreSQL schema';
+    for my $table (sort keys %columns) {
+        my $row = $dbh->selectrow_hashref(
+q{SELECT c.relkind, c.relpersistence, string_agg(a.attname || ':' || format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum) AS columns, bool_and(a.attnotnull) AS required FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid WHERE n.nspname = ? AND c.relname = ? AND a.attnum > 0 AND NOT a.attisdropped GROUP BY c.relkind, c.relpersistence},
+            undef, $self->_schema, $table
+        );
+        if (  !$row
+            || $row->{relkind} ne 'r'
+            || $row->{relpersistence} ne 'p'
+            || !$row->{required}
+            || $row->{columns} ne $columns{$table}) {
+            croak 'unsupported Blossom PostgreSQL schema';
+        }
     }
-  }
-  my $keys = $dbh->selectcol_arrayref(
+    my $keys = $dbh->selectcol_arrayref(
 q{SELECT c.relname || ':' || pg_get_constraintdef(k.oid) FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = ? AND c.relname IN ('blossom_blob_data', 'blossom_blobs', 'blossom_owners') AND k.convalidated ORDER BY c.relname, k.contype},
-    undef, $self->_schema
-  );
-  my @expected = (
-    'blossom_blob_data:PRIMARY KEY (storage_key)',
-    'blossom_blobs:PRIMARY KEY (sha256)',
-    'blossom_owners:FOREIGN KEY (sha256) REFERENCES blossom_blobs(sha256) ON DELETE CASCADE',
-    'blossom_owners:PRIMARY KEY (pubkey, sha256)',
-  );
-  croak 'unsupported Blossom PostgreSQL constraints' if JSON->new->encode($keys) ne JSON->new->encode(\@expected);
-  return;
+        undef, $self->_schema
+    );
+    my @expected = (
+        'blossom_blob_data:PRIMARY KEY (storage_key)',
+        'blossom_blobs:PRIMARY KEY (sha256)',
+        'blossom_owners:FOREIGN KEY (sha256) REFERENCES blossom_blobs(sha256) ON DELETE CASCADE',
+        'blossom_owners:PRIMARY KEY (pubkey, sha256)',
+    );
+    croak 'unsupported Blossom PostgreSQL constraints' if JSON->new->encode($keys) ne JSON->new->encode(\@expected);
+    return;
 }
 
 sub _insert_id {
-  my ($self, $table, $column) = @_;
-  return $self->_dbh->selectrow_array(
-    'SELECT currval(pg_get_serial_sequence(?, ?))',        undef,
-    $self->_dbh->quote_identifier($self->_schema, $table), $column
-  );
+    my ($self, $table, $column) = @_;
+    return $self->_dbh->selectrow_array(
+        'SELECT currval(pg_get_serial_sequence(?, ?))',        undef,
+        $self->_dbh->quote_identifier($self->_schema, $table), $column
+    );
 }
 
 sub _blob_bytes {
-  my ($self, $key) = @_;
+    my ($self, $key) = @_;
 
-  # Blossom 0.001004 get_blob clones its handle. That separate snapshot cannot
-  # see a just-prepared large object. lo_get uses this transaction's snapshot.
-  # A dangling OID is missing message data. Other lo_get failures remain database errors.
-  return $self->_dbh->selectrow_array(
+    # Blossom 0.001004 get_blob clones its handle. That separate snapshot cannot
+    # see a just-prepared large object. lo_get uses this transaction's snapshot.
+    # A dangling OID is missing message data. Other lo_get failures remain database errors.
+    return $self->_dbh->selectrow_array(
 'SELECT lo_get(body_oid) FROM blossom_blob_data JOIN pg_catalog.pg_largeobject_metadata ON oid = body_oid WHERE storage_key = ?',
-    undef, $key
-  );
+        undef, $key
+    );
 }
 
 1;

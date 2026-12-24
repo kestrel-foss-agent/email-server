@@ -29,73 +29,73 @@ has _metadata_store   => (is => 'ro', init_arg => undef);
 with 'Overnet::Mail::Store::Mailbox', 'Overnet::Mail::Store::Inbound';
 
 sub BUILD {
-  my ($self) = @_;
-  my $limit = $self->max_message_bytes;
-  if (!defined $limit || ref $limit || $limit !~ /\A[1-9][0-9]*\z/smx) {
-    croak 'max_message_bytes must be a positive integer';
-  }
-  $self->_open_storage;
-  $self->_transaction(sub { $self->_initialize; return 1 });
-  return;
+    my ($self) = @_;
+    my $limit = $self->max_message_bytes;
+    if (!defined $limit || ref $limit || $limit !~ /\A[1-9][0-9]*\z/smx) {
+        croak 'max_message_bytes must be a positive integer';
+    }
+    $self->_open_storage;
+    $self->_transaction(sub { $self->_initialize; return 1 });
+    return;
 }
 
 sub _open_storage {
-  my ($self) = @_;
-  my $path = $self->path;
-  if (!defined $path || ref $path || $path =~ /[;\x00-\x1f\x7f]/smx || !File::Spec->file_name_is_absolute($path)) {
-    croak 'path must be an absolute local filename without controls or semicolons';
-  }
-  my $dbh = DBI->connect(
-    "dbi:SQLite:dbname=$path",
-    q{}, q{},
-    {
-      RaiseError                       => 1,
-      PrintError                       => 0,
-      ShowErrorStatement               => 0,
-      AutoCommit                       => 1,
-      sqlite_unicode                   => 0,
-      sqlite_use_immediate_transaction => 1,
-      HandleError                      => sub { croak 'mail store database operation failed' },
+    my ($self) = @_;
+    my $path = $self->path;
+    if (!defined $path || ref $path || $path =~ /[;\x00-\x1f\x7f]/smx || !File::Spec->file_name_is_absolute($path)) {
+        croak 'path must be an absolute local filename without controls or semicolons';
     }
-  );
-  $self->{_dbh} = $dbh;
-  $dbh->sqlite_busy_timeout(2_500);
-  if ($dbh->selectrow_array('PRAGMA journal_mode') ne 'delete') {
-    croak 'mail store requires DELETE journaling';
-  }
-  $dbh->do('PRAGMA synchronous = EXTRA');
-  $dbh->do('PRAGMA foreign_keys = ON');
-  if ($dbh->selectrow_array('PRAGMA synchronous') != 3 || $dbh->selectrow_array('PRAGMA foreign_keys') != 1) {
-    croak 'mail store durability settings unavailable';
-  }
-  $self->{_blob_store}     = Net::Blossom::Server::Backend::SQLite::BlobStore->new(dbh => $dbh);
-  $self->{_metadata_store} = Net::Blossom::Server::Backend::SQLite::MetadataStore->new(dbh => $dbh);
-  return;
+    my $dbh = DBI->connect(
+        "dbi:SQLite:dbname=$path",
+        q{}, q{},
+        {
+            RaiseError                       => 1,
+            PrintError                       => 0,
+            ShowErrorStatement               => 0,
+            AutoCommit                       => 1,
+            sqlite_unicode                   => 0,
+            sqlite_use_immediate_transaction => 1,
+            HandleError                      => sub { croak 'mail store database operation failed' },
+        }
+    );
+    $self->{_dbh} = $dbh;
+    $dbh->sqlite_busy_timeout(2_500);
+    if ($dbh->selectrow_array('PRAGMA journal_mode') ne 'delete') {
+        croak 'mail store requires DELETE journaling';
+    }
+    $dbh->do('PRAGMA synchronous = EXTRA');
+    $dbh->do('PRAGMA foreign_keys = ON');
+    if ($dbh->selectrow_array('PRAGMA synchronous') != 3 || $dbh->selectrow_array('PRAGMA foreign_keys') != 1) {
+        croak 'mail store durability settings unavailable';
+    }
+    $self->{_blob_store}     = Net::Blossom::Server::Backend::SQLite::BlobStore->new(dbh => $dbh);
+    $self->{_metadata_store} = Net::Blossom::Server::Backend::SQLite::MetadataStore->new(dbh => $dbh);
+    return;
 }
 
 sub _initialize {
-  my ($self)      = @_;
-  my $dbh         = $self->_dbh;
-  my $version     = $dbh->selectrow_array('PRAGMA user_version');
-  my $application = $dbh->selectrow_array('PRAGMA application_id');
-  return if $version == 6 && $application == 1_330_463_049;
-  my $tables = $dbh->selectrow_array('SELECT COUNT(*) FROM sqlite_master');
-  if ($version || $application || $tables) {
-    croak 'unsupported mail store schema';
-  }
-  $self->_blob_store->deploy_schema;
-  $self->_metadata_store->deploy_schema;
-  $self->_deploy_mail_tables('INTEGER PRIMARY KEY AUTOINCREMENT', 'INTEGER');
-  $dbh->do('PRAGMA application_id = 1330463049');
-  $dbh->do('PRAGMA user_version = 6');
-  return;
+    my ($self)      = @_;
+    my $dbh         = $self->_dbh;
+    my $version     = $dbh->selectrow_array('PRAGMA user_version');
+    my $application = $dbh->selectrow_array('PRAGMA application_id');
+    return if $version == 6 && $application == 1_330_463_049;
+    my $tables = $dbh->selectrow_array('SELECT COUNT(*) FROM sqlite_master');
+    if ($version || $application || $tables) {
+        croak 'unsupported mail store schema';
+    }
+    $self->_blob_store->deploy_schema;
+    $self->_metadata_store->deploy_schema;
+    $self->_deploy_mail_tables('INTEGER PRIMARY KEY AUTOINCREMENT', 'INTEGER');
+    $dbh->do('PRAGMA application_id = 1330463049');
+    $dbh->do('PRAGMA user_version = 6');
+    return;
 }
 
 sub _deploy_mail_tables {
-  my ($self, $primary_key, $integer) = @_;
-  my $dbh = $self->_dbh;
-  for my $sql (
-    <<"MESSAGES",
+    my ($self, $primary_key, $integer) = @_;
+    my $dbh = $self->_dbh;
+    for my $sql (
+        <<"MESSAGES",
 CREATE TABLE messages (
       message_id $primary_key,
       mailbox_id TEXT NOT NULL,
@@ -107,8 +107,8 @@ CREATE TABLE messages (
       UNIQUE(mailbox_id, idempotency_key)
 )
 MESSAGES
-    'CREATE INDEX messages_content ON messages(content_sha256)',
-    <<"RECIPIENTS",
+        'CREATE INDEX messages_content ON messages(content_sha256)',
+        <<"RECIPIENTS",
 CREATE TABLE recipients (
       message_id $integer NOT NULL REFERENCES messages(message_id),
       position $integer NOT NULL CHECK(position >= 0),
@@ -116,13 +116,13 @@ CREATE TABLE recipients (
       PRIMARY KEY(message_id, position)
 )
 RECIPIENTS
-    <<"SUBMISSIONS",
+        <<"SUBMISSIONS",
 CREATE TABLE submissions (
       submission_id $primary_key,
       message_id $integer NOT NULL UNIQUE REFERENCES messages(message_id)
 )
 SUBMISSIONS
-    <<"DELIVERIES",
+        <<"DELIVERIES",
 CREATE TABLE deliveries (
       delivery_id $primary_key,
       message_id $integer NOT NULL REFERENCES submissions(message_id),
@@ -141,470 +141,471 @@ CREATE TABLE deliveries (
       CHECK(state NOT IN ('ready', 'deferred', 'uncertain') OR attempt < 5)
 )
 DELIVERIES
-    'CREATE INDEX deliveries_due ON deliveries(state, next_attempt_at, delivery_id)',
-  ) {
-    $dbh->do($sql);
-  }
-  $self->_deploy_mailbox_tables($primary_key, $integer);
-  $self->_deploy_recipient_routes;
-  return;
+        'CREATE INDEX deliveries_due ON deliveries(state, next_attempt_at, delivery_id)',
+    ) {
+        $dbh->do($sql);
+    }
+    $self->_deploy_mailbox_tables($primary_key, $integer);
+    $self->_deploy_recipient_routes;
+    return;
 }
 
 sub accept_item {
-  my ($self, %args) = @_;
-  my @item = $self->_acceptance_args(\%args);
-  return $self->_transaction(sub { return $self->_accept_item(\%args, @item) });
+    my ($self, %args) = @_;
+    my @item = $self->_acceptance_args(\%args);
+    return $self->_transaction(sub { return $self->_accept_item(\%args, @item) });
 }
 
 sub _acceptance_args {
-  my ($self, $args) = @_;
-  _token($args->{mailbox_id});
-  _token($args->{idempotency_key});
-  return $self->_item($args->{item});
+    my ($self, $args) = @_;
+    _token($args->{mailbox_id});
+    _token($args->{idempotency_key});
+    return $self->_item($args->{item});
 }
 
 sub _accept_item {
-  my ($self, $args, $message, $envelope) = @_;
-  my $sha        = $message->content_sha256;
-  my $sender     = $envelope ? $envelope->sender     : undef;
-  my $recipients = $envelope ? $envelope->recipients : [];
-  my $signature  = _signature($sha, $sender, $recipients);
-  my $dbh        = $self->_dbh;
-  my $existing   = $dbh->selectrow_hashref(
-    'SELECT * FROM messages WHERE mailbox_id = ? AND idempotency_key = ?',
-    undef, $args->{mailbox_id}, $args->{idempotency_key},
-  );
-  if ($existing) {
-    my $stored = $self->_record($existing);
-    if ( $existing->{signature} ne $signature
-      || $stored->{message}->raw_bytes ne $message->raw_bytes) {
-      croak 'idempotency key conflicts with accepted item';
+    my ($self, $args, $message, $envelope) = @_;
+    my $sha        = $message->content_sha256;
+    my $sender     = $envelope ? $envelope->sender     : undef;
+    my $recipients = $envelope ? $envelope->recipients : [];
+    my $signature  = _signature($sha, $sender, $recipients);
+    my $dbh        = $self->_dbh;
+    my $existing   = $dbh->selectrow_hashref(
+        'SELECT * FROM messages WHERE mailbox_id = ? AND idempotency_key = ?',
+        undef, $args->{mailbox_id}, $args->{idempotency_key},
+    );
+    if ($existing) {
+        my $stored = $self->_record($existing);
+        if (   $existing->{signature} ne $signature
+            || $stored->{message}->raw_bytes ne $message->raw_bytes) {
+            croak 'idempotency key conflicts with accepted item';
+        }
+        return _receipt($existing);
     }
-    return _receipt($existing);
-  }
-  $self->_store_content($message);
-  $dbh->do(
-    'INSERT INTO messages (mailbox_id, idempotency_key, content_sha256, sender, signature) VALUES (?, ?, ?, ?, ?)',
-    undef, $args->{mailbox_id}, $args->{idempotency_key},
-    $sha,  $sender,             $signature,
-  );
-  my $id       = $self->_insert_id('messages', 'message_id');
-  my $position = 0;
-  for my $address (@{$recipients}) {
-    $dbh->do('INSERT INTO recipients (message_id, position, address) VALUES (?, ?, ?)',
-      undef, $id, $position, $address);
-    ++$position;
-  }
-  return {message_id => $id, content_sha256 => $sha};
+    $self->_store_content($message);
+    $dbh->do(
+        'INSERT INTO messages (mailbox_id, idempotency_key, content_sha256, sender, signature) VALUES (?, ?, ?, ?, ?)',
+        undef, $args->{mailbox_id}, $args->{idempotency_key}, $sha, $sender, $signature,
+    );
+    my $id       = $self->_insert_id('messages', 'message_id');
+    my $position = 0;
+    for my $address (@{$recipients}) {
+        $dbh->do('INSERT INTO recipients (message_id, position, address) VALUES (?, ?, ?)',
+            undef, $id, $position, $address);
+        ++$position;
+    }
+    return {message_id => $id, content_sha256 => $sha};
 }
 
 sub enqueue_submission {
-  my ($self, %args) = @_;
-  if ( !blessed($args{item})
-    || !$args{item}->isa('Overnet::Mail::Submission')) {
-    croak 'enqueue_submission requires a finalized Submission';
-  }
-  my @item = $self->_acceptance_args(\%args);
-  return $self->_transaction(
-    sub {
-      my $receipt = $self->_accept_item(\%args, @item);
-      my $dbh     = $self->_dbh;
-      my $id      = $receipt->{message_id};
-      my $submission_id =
-        $dbh->selectrow_array('SELECT submission_id FROM submissions WHERE message_id = ?', undef, $id);
-      if (!$submission_id) {
-        $dbh->do('INSERT INTO submissions (message_id) VALUES (?)', undef, $id);
-        $submission_id = $self->_insert_id('submissions', 'submission_id');
-        $dbh->do(
-'INSERT INTO deliveries (message_id, position) SELECT message_id, position FROM recipients WHERE message_id = ? ORDER BY position',
-          undef, $id
-        );
-      }
-      my $rows =
-        $dbh->selectall_arrayref('SELECT delivery_id, position FROM deliveries WHERE message_id = ? ORDER BY position',
-        {Slice => {}}, $id);
-      my $count = scalar @{$item[1]->recipients};
-      if (@{$rows} != $count) {
-        croak 'stored outbox integrity check failed';
-      }
-      my @ids;
-      for my $position (0 .. $count - 1) {
-        if ($rows->[$position]->{position} != $position) {
-          croak 'stored outbox integrity check failed';
-        }
-        push @ids, $rows->[$position]->{delivery_id};
-      }
-      return {
-        %{$receipt},
-        submission_id => $submission_id,
-        delivery_ids  => \@ids
-      };
+    my ($self, %args) = @_;
+    if (   !blessed($args{item})
+        || !$args{item}->isa('Overnet::Mail::Submission')) {
+        croak 'enqueue_submission requires a finalized Submission';
     }
-  );
+    my @item = $self->_acceptance_args(\%args);
+    return $self->_transaction(
+        sub {
+            my $receipt = $self->_accept_item(\%args, @item);
+            my $dbh     = $self->_dbh;
+            my $id      = $receipt->{message_id};
+            my $submission_id =
+                $dbh->selectrow_array('SELECT submission_id FROM submissions WHERE message_id = ?', undef, $id);
+            if (!$submission_id) {
+                $dbh->do('INSERT INTO submissions (message_id) VALUES (?)', undef, $id);
+                $submission_id = $self->_insert_id('submissions', 'submission_id');
+                $dbh->do(
+'INSERT INTO deliveries (message_id, position) SELECT message_id, position FROM recipients WHERE message_id = ? ORDER BY position',
+                    undef, $id
+                );
+            }
+            my $rows =
+                $dbh->selectall_arrayref(
+                'SELECT delivery_id, position FROM deliveries WHERE message_id = ? ORDER BY position',
+                {Slice => {}}, $id);
+            my $count = scalar @{$item[1]->recipients};
+            if (@{$rows} != $count) {
+                croak 'stored outbox integrity check failed';
+            }
+            my @ids;
+            for my $position (0 .. $count - 1) {
+                if ($rows->[$position]->{position} != $position) {
+                    croak 'stored outbox integrity check failed';
+                }
+                push @ids, $rows->[$position]->{delivery_id};
+            }
+            return {
+                %{$receipt},
+                submission_id => $submission_id,
+                delivery_ids  => \@ids
+            };
+        }
+    );
 }
 
 sub deliveries {
-  my ($self, %args) = @_;
-  _token($args{mailbox_id});
-  _queue_integer($args{submission_id}, 1, 999_999_999_999_999_999);
-  return $self->_transaction(
-    sub {
-      my $rows = $self->_dbh->selectall_arrayref(
+    my ($self, %args) = @_;
+    _token($args{mailbox_id});
+    _queue_integer($args{submission_id}, 1, 999_999_999_999_999_999);
+    return $self->_transaction(
+        sub {
+            my $rows = $self->_dbh->selectall_arrayref(
 'SELECT d.*, s.submission_id FROM deliveries d JOIN submissions s USING(message_id) JOIN messages m USING(message_id) WHERE m.mailbox_id = ? AND s.submission_id = ? ORDER BY d.position',
-        {Slice => {}}, $args{mailbox_id}, $args{submission_id},
-      );
-      for my $row (@{$rows}) {
-        if ($row->{state} eq 'failed' && !defined $row->{last_outcome}) {
-          $row->{error} = 'stored_item_unreadable';
+                {Slice => {}}, $args{mailbox_id}, $args{submission_id},
+            );
+            for my $row (@{$rows}) {
+                if ($row->{state} eq 'failed' && !defined $row->{last_outcome}) {
+                    $row->{error} = 'stored_item_unreadable';
+                }
+            }
+            return $rows;
         }
-      }
-      return $rows;
-    }
-  );
+    );
 }
 
 sub claim_delivery {
-  my ($self, %args) = @_;
-  _token($args{mailbox_id});
-  _queue_integer($args{now}, 0, 9_999_999_999);
-  my $duration = exists $args{lease_seconds} ? $args{lease_seconds} : 300;
-  _queue_integer($duration, 1, 3_600);
-  my $deadline = _deadline($args{now}, $duration);
+    my ($self, %args) = @_;
+    _token($args{mailbox_id});
+    _queue_integer($args{now}, 0, 9_999_999_999);
+    my $duration = exists $args{lease_seconds} ? $args{lease_seconds} : 300;
+    _queue_integer($duration, 1, 3_600);
+    my $deadline = _deadline($args{now}, $duration);
 
-  # Each damaged row commits independently before we look for dispatchable mail.
-  my $claim;
-  while (1) {
-    $claim = $self->_transaction(sub { return $self->_claim_next($args{mailbox_id}, $args{now}, $deadline) });
-    last if !$claim || $claim->{state} eq 'leased';
-  }
-  return $claim;
+    # Each damaged row commits independently before we look for dispatchable mail.
+    my $claim;
+    while (1) {
+        $claim = $self->_transaction(sub { return $self->_claim_next($args{mailbox_id}, $args{now}, $deadline) });
+        last if !$claim || $claim->{state} eq 'leased';
+    }
+    return $claim;
 }
 
 sub _claim_next {
-  my ($self, $mailbox, $now, $deadline) = @_;
-  my $dbh = $self->_dbh;
-  $dbh->do(
+    my ($self, $mailbox, $now, $deadline) = @_;
+    my $dbh = $self->_dbh;
+    $dbh->do(
 q{UPDATE deliveries SET state = CASE WHEN attempt = 5 THEN 'exhausted' ELSE 'uncertain' END, lease_until = NULL, next_attempt_at = ?, uncertain_attempts = uncertain_attempts + 1, last_outcome = 'lease_expired' WHERE state = 'leased' AND lease_until <= ? AND message_id IN (SELECT message_id FROM messages WHERE mailbox_id = ?)},
-    undef, $now, $now, $mailbox,
-  );
-  my $row = $dbh->selectrow_hashref(
+        undef, $now, $now, $mailbox,
+    );
+    my $row = $dbh->selectrow_hashref(
 q{SELECT d.*, s.submission_id FROM deliveries d JOIN submissions s USING(message_id) JOIN messages m USING(message_id) WHERE m.mailbox_id = ? AND d.state IN ('ready', 'deferred', 'uncertain') AND d.next_attempt_at <= ? ORDER BY d.next_attempt_at, d.delivery_id LIMIT 1},
-    undef, $mailbox, $now,
-  );
-  return if !$row;
-  my $message_row = $dbh->selectrow_hashref('SELECT * FROM messages WHERE message_id = ?', undef, $row->{message_id});
-  my ($stored)    = $self->_read_record($message_row);
-  my $recipients  = $stored && $stored->{envelope} ? $stored->{envelope}->recipients : [];
-  my $position    = $row->{position};
+        undef, $mailbox, $now,
+    );
+    return if !$row;
+    my $message_row = $dbh->selectrow_hashref('SELECT * FROM messages WHERE message_id = ?', undef, $row->{message_id});
+    my ($stored)    = $self->_read_record($message_row);
+    my $recipients  = $stored && $stored->{envelope} ? $stored->{envelope}->recipients : [];
+    my $position    = $row->{position};
 
-  if ($position !~ /\A(?:0|[1-9][0-9]*)\z/smx || $position >= @{$recipients}) {
+    if ($position !~ /\A(?:0|[1-9][0-9]*)\z/smx || $position >= @{$recipients}) {
 
-    # A failed row with no transport outcome identifies a local integrity failure.
-    $dbh->do(q{UPDATE deliveries SET state = 'failed', last_outcome = NULL, next_attempt_at = ? WHERE delivery_id = ?},
-      undef, $now, $row->{delivery_id});
-    return {state => 'failed'};
-  }
-  $dbh->do(q{UPDATE deliveries SET state = 'leased', attempt = attempt + 1, lease_until = ? WHERE delivery_id = ?},
-    undef, $deadline, $row->{delivery_id});
-  return {
-    %{$row},
-    state          => 'leased',
-    attempt        => $row->{attempt} + 1,
-    lease_until    => $deadline,
-    message        => $stored->{message},
-    content_sha256 => $stored->{content_sha256},
-    sender         => $stored->{envelope}->sender,
-    recipient      => $recipients->[$position]
-  };
+        # A failed row with no transport outcome identifies a local integrity failure.
+        $dbh->do(
+            q{UPDATE deliveries SET state = 'failed', last_outcome = NULL, next_attempt_at = ? WHERE delivery_id = ?},
+            undef, $now, $row->{delivery_id});
+        return {state => 'failed'};
+    }
+    $dbh->do(q{UPDATE deliveries SET state = 'leased', attempt = attempt + 1, lease_until = ? WHERE delivery_id = ?},
+        undef, $deadline, $row->{delivery_id});
+    return {
+        %{$row},
+        state          => 'leased',
+        attempt        => $row->{attempt} + 1,
+        lease_until    => $deadline,
+        message        => $stored->{message},
+        content_sha256 => $stored->{content_sha256},
+        sender         => $stored->{envelope}->sender,
+        recipient      => $recipients->[$position]
+    };
 }
 
 sub finish_delivery {
-  my ($self, %args) = @_;
-  _token($args{mailbox_id});
-  _queue_integer($args{delivery_id}, 1, 999_999_999_999_999_999);
-  _queue_integer($args{attempt},     1, 5);
-  _queue_integer($args{now},         0, 9_999_999_999);
-  my %states = (
-    confirmed => 'delivered',
-    permanent => 'failed',
-    transient => 'deferred',
-    uncertain => 'uncertain',
-  );
-  my $outcome = $args{outcome};
-  if (!defined $outcome || ref $outcome || !exists $states{$outcome}) {
-    croak 'invalid delivery outcome';
-  }
-  my $retry = $outcome eq 'transient' || $outcome eq 'uncertain';
-  my $next  = $args{now};
-  if ($retry) {
-    _queue_integer($args{retry_after}, 1, 86_400);
-    $next = _deadline($args{now}, $args{retry_after});
-  } elsif (exists $args{retry_after}) {
-    croak 'retry_after requires a retryable outcome';
-  }
-  return $self->_transaction(
-    sub {
-      my $row = $self->_dbh->selectrow_hashref(
-'SELECT d.*, s.submission_id FROM deliveries d JOIN submissions s USING(message_id) JOIN messages m USING(message_id) WHERE m.mailbox_id = ? AND d.delivery_id = ?',
-        undef, $args{mailbox_id}, $args{delivery_id},
-      );
-      if (!$row
-        || $row->{state} ne 'leased'
-        || $row->{attempt} != $args{attempt}
-        || $row->{lease_until} <= $args{now}) {
-        croak 'delivery lease is missing, stale or expired';
-      }
-      my $state     = $retry && $row->{attempt} == 5 ? 'exhausted' : $states{$outcome};
-      my $uncertain = $row->{uncertain_attempts} + ($outcome eq 'uncertain' ? 1 : 0);
-      $self->_dbh->do(
-'UPDATE deliveries SET state = ?, lease_until = NULL, next_attempt_at = ?, uncertain_attempts = ?, last_outcome = ? WHERE delivery_id = ?',
-        undef, $state, $next, $uncertain, $outcome, $args{delivery_id},
-      );
-      return {
-        %{$row},
-        state              => $state,
-        lease_until        => undef,
-        next_attempt_at    => $next,
-        uncertain_attempts => $uncertain,
-        last_outcome       => $outcome
-      };
+    my ($self, %args) = @_;
+    _token($args{mailbox_id});
+    _queue_integer($args{delivery_id}, 1, 999_999_999_999_999_999);
+    _queue_integer($args{attempt},     1, 5);
+    _queue_integer($args{now},         0, 9_999_999_999);
+    my %states = (
+        confirmed => 'delivered',
+        permanent => 'failed',
+        transient => 'deferred',
+        uncertain => 'uncertain',
+    );
+    my $outcome = $args{outcome};
+    if (!defined $outcome || ref $outcome || !exists $states{$outcome}) {
+        croak 'invalid delivery outcome';
     }
-  );
+    my $retry = $outcome eq 'transient' || $outcome eq 'uncertain';
+    my $next  = $args{now};
+    if ($retry) {
+        _queue_integer($args{retry_after}, 1, 86_400);
+        $next = _deadline($args{now}, $args{retry_after});
+    } elsif (exists $args{retry_after}) {
+        croak 'retry_after requires a retryable outcome';
+    }
+    return $self->_transaction(
+        sub {
+            my $row = $self->_dbh->selectrow_hashref(
+'SELECT d.*, s.submission_id FROM deliveries d JOIN submissions s USING(message_id) JOIN messages m USING(message_id) WHERE m.mailbox_id = ? AND d.delivery_id = ?',
+                undef, $args{mailbox_id}, $args{delivery_id},
+            );
+            if (  !$row
+                || $row->{state} ne 'leased'
+                || $row->{attempt} != $args{attempt}
+                || $row->{lease_until} <= $args{now}) {
+                croak 'delivery lease is missing, stale or expired';
+            }
+            my $state     = $retry && $row->{attempt} == 5 ? 'exhausted' : $states{$outcome};
+            my $uncertain = $row->{uncertain_attempts} + ($outcome eq 'uncertain' ? 1 : 0);
+            $self->_dbh->do(
+'UPDATE deliveries SET state = ?, lease_until = NULL, next_attempt_at = ?, uncertain_attempts = ?, last_outcome = ? WHERE delivery_id = ?',
+                undef, $state, $next, $uncertain, $outcome, $args{delivery_id},
+            );
+            return {
+                %{$row},
+                state              => $state,
+                lease_until        => undef,
+                next_attempt_at    => $next,
+                uncertain_attempts => $uncertain,
+                last_outcome       => $outcome
+            };
+        }
+    );
 }
 
 sub _queue_integer {
-  my ($value, $min, $max) = @_;
-  if (!defined $value
-    || ref $value
-    || $value !~ /\A(?:0|[1-9][0-9]{0,17})\z/smx
-    || $value < $min
-    || $value > $max) {
-    croak 'queue argument must be a bounded canonical integer';
-  }
-  return;
+    my ($value, $min, $max) = @_;
+    if (  !defined $value
+        || ref $value
+        || $value !~ /\A(?:0|[1-9][0-9]{0,17})\z/smx
+        || $value < $min
+        || $value > $max) {
+        croak 'queue argument must be a bounded canonical integer';
+    }
+    return;
 }
 
 sub _deadline {
-  my ($now, $duration) = @_;
-  my $deadline = $now + $duration;
-  if ($deadline > 9_999_999_999) {
-    croak 'queue deadline exceeds supported clock range';
-  }
-  return $deadline;
+    my ($now, $duration) = @_;
+    my $deadline = $now + $duration;
+    if ($deadline > 9_999_999_999) {
+        croak 'queue deadline exceeds supported clock range';
+    }
+    return $deadline;
 }
 
 sub _item {
-  my ($self, $item) = @_;
-  if (!blessed($item)) {
-    croak 'item must be a RawMessage or Submission object';
-  }
-  my ($message, $envelope);
-  if ($item->isa('Overnet::Mail::Submission')) {
-    ($message, $envelope) = ($item->message, $item->envelope);
+    my ($self, $item) = @_;
+    if (!blessed($item)) {
+        croak 'item must be a RawMessage or Submission object';
+    }
+    my ($message, $envelope);
+    if ($item->isa('Overnet::Mail::Submission')) {
+        ($message, $envelope) = ($item->message, $item->envelope);
 
-    # Apply the persistence boundary's fixed envelope limits independently.
-    $envelope = Overnet::Mail::Envelope->new(sender => $envelope->sender, recipients => $envelope->recipients);
-  } elsif ($item->isa('Overnet::Mail::RawMessage')) {
-    $message = $item;
-  } else {
-    croak 'item must be a RawMessage or Submission object';
-  }
-  if ($message->size_bytes > $self->max_message_bytes) {
-    croak 'item exceeds max_message_bytes';
-  }
-  return ($message, $envelope);
+        # Apply the persistence boundary's fixed envelope limits independently.
+        $envelope = Overnet::Mail::Envelope->new(sender => $envelope->sender, recipients => $envelope->recipients);
+    } elsif ($item->isa('Overnet::Mail::RawMessage')) {
+        $message = $item;
+    } else {
+        croak 'item must be a RawMessage or Submission object';
+    }
+    if ($message->size_bytes > $self->max_message_bytes) {
+        croak 'item exceeds max_message_bytes';
+    }
+    return ($message, $envelope);
 }
 
 sub _store_content {
-  my ($self, $message) = @_;
-  my $dbh = $self->_dbh;
-  my $sha = $message->content_sha256;
-  $self->_metadata_store->lock_blob($sha);
-  if ($self->_metadata_store->find_blob($sha)) {
+    my ($self, $message) = @_;
+    my $dbh = $self->_dbh;
+    my $sha = $message->content_sha256;
+    $self->_metadata_store->lock_blob($sha);
+    if ($self->_metadata_store->find_blob($sha)) {
+        if ($self->_content($sha)->raw_bytes ne $message->raw_bytes) {
+            croak 'stored content conflicts with accepted bytes';
+        }
+        return;
+    }
+    if (   $dbh->selectrow_array('SELECT 1 FROM messages WHERE content_sha256 = ? LIMIT 1', undef, $sha)
+        || $dbh->selectrow_array('SELECT 1 FROM mailbox_entries WHERE content_sha256 = ? LIMIT 1', undef, $sha)
+        || $dbh->selectrow_array('SELECT 1 FROM blossom_blob_data WHERE storage_key = ?',          undef, $sha)) {
+        croak 'stored content is missing';
+    }
+    my $ok = eval {
+        my $upload = $self->_blob_store->begin_upload;
+        push @{$self->{_uploads}}, $upload;
+        $upload->write($message->raw_bytes);
+        my %metadata = (
+            sha256   => $sha,
+            size     => $message->size_bytes,
+            type     => 'application/octet-stream',
+            uploaded => time,
+        );
+        my $key = $upload->prepare(%metadata);
+        $self->_metadata_store->insert_blob(%metadata, storage_key => $key);
+        1;
+    };
+    croak 'mail store blob operation failed' if !$ok;
     if ($self->_content($sha)->raw_bytes ne $message->raw_bytes) {
-      croak 'stored content conflicts with accepted bytes';
+        croak 'stored content conflicts with accepted bytes';
     }
     return;
-  }
-  if ( $dbh->selectrow_array('SELECT 1 FROM messages WHERE content_sha256 = ? LIMIT 1', undef, $sha)
-    || $dbh->selectrow_array('SELECT 1 FROM mailbox_entries WHERE content_sha256 = ? LIMIT 1', undef, $sha)
-    || $dbh->selectrow_array('SELECT 1 FROM blossom_blob_data WHERE storage_key = ?',          undef, $sha)) {
-    croak 'stored content is missing';
-  }
-  my $ok = eval {
-    my $upload = $self->_blob_store->begin_upload;
-    push @{$self->{_uploads}}, $upload;
-    $upload->write($message->raw_bytes);
-    my %metadata = (
-      sha256   => $sha,
-      size     => $message->size_bytes,
-      type     => 'application/octet-stream',
-      uploaded => time,
-    );
-    my $key = $upload->prepare(%metadata);
-    $self->_metadata_store->insert_blob(%metadata, storage_key => $key);
-    1;
-  };
-  croak 'mail store blob operation failed' if !$ok;
-  if ($self->_content($sha)->raw_bytes ne $message->raw_bytes) {
-    croak 'stored content conflicts with accepted bytes';
-  }
-  return;
 }
 
 sub load {
-  my ($self, %args) = @_;
-  _token($args{mailbox_id});
-  my $id = $args{message_id};
-  if (!defined $id || ref $id || $id !~ /\A[1-9][0-9]{0,17}\z/smx) {
-    croak 'message_id must be a positive integer of at most 18 digits';
-  }
-  return $self->_transaction(
-    sub {
-      my $row = $self->_dbh->selectrow_hashref('SELECT * FROM messages WHERE mailbox_id = ? AND message_id = ?',
-        undef, $args{mailbox_id}, $id,);
-      return if !$row;
-      return $self->_record($row);
+    my ($self, %args) = @_;
+    _token($args{mailbox_id});
+    my $id = $args{message_id};
+    if (!defined $id || ref $id || $id !~ /\A[1-9][0-9]{0,17}\z/smx) {
+        croak 'message_id must be a positive integer of at most 18 digits';
     }
-  );
+    return $self->_transaction(
+        sub {
+            my $row = $self->_dbh->selectrow_hashref('SELECT * FROM messages WHERE mailbox_id = ? AND message_id = ?',
+                undef, $args{mailbox_id}, $id,);
+            return if !$row;
+            return $self->_record($row);
+        }
+    );
 }
 
 sub _record {
-  my ($self,   $row)   = @_;
-  my ($stored, $error) = $self->_read_record($row);
-  croak $error if $error;
-  return $stored;
+    my ($self,   $row)   = @_;
+    my ($stored, $error) = $self->_read_record($row);
+    croak $error if $error;
+    return $stored;
 }
 
 # Confirmed data problems return an error alongside the empty result.
 # Database exceptions propagate so the caller rolls back on an operational failure.
 sub _read_record {
-  my ($self, $row) = @_;
-  my $recipients =
-    $self->_dbh->selectcol_arrayref('SELECT address FROM recipients WHERE message_id = ? ORDER BY position',
-    undef, $row->{message_id},);
-  if ($row->{signature} ne _signature($row->{content_sha256}, $row->{sender}, $recipients)) {
-    return (undef, 'stored envelope integrity check failed');
-  }
-  my $envelope;
-  if (defined $row->{sender}) {
-    $envelope = eval { Overnet::Mail::Envelope->new(sender => $row->{sender}, recipients => $recipients) };
-    return (undef, 'stored envelope integrity check failed') if !$envelope;
-  }
-  my ($message, $error) = $self->_read_content($row->{content_sha256});
-  return (undef, $error) if $error;
-  return {%{_receipt($row)}, message => $message, envelope => $envelope};
+    my ($self, $row) = @_;
+    my $recipients =
+        $self->_dbh->selectcol_arrayref('SELECT address FROM recipients WHERE message_id = ? ORDER BY position',
+        undef, $row->{message_id},);
+    if ($row->{signature} ne _signature($row->{content_sha256}, $row->{sender}, $recipients)) {
+        return (undef, 'stored envelope integrity check failed');
+    }
+    my $envelope;
+    if (defined $row->{sender}) {
+        $envelope = eval { Overnet::Mail::Envelope->new(sender => $row->{sender}, recipients => $recipients) };
+        return (undef, 'stored envelope integrity check failed') if !$envelope;
+    }
+    my ($message, $error) = $self->_read_content($row->{content_sha256});
+    return (undef, $error) if $error;
+    return {%{_receipt($row)}, message => $message, envelope => $envelope};
 }
 
 sub _content {
-  my ($self,    $sha)   = @_;
-  my ($message, $error) = $self->_read_content($sha);
-  croak $error if $error;
-  return $message;
+    my ($self,    $sha)   = @_;
+    my ($message, $error) = $self->_read_content($sha);
+    croak $error if $error;
+    return $message;
 }
 
 sub _read_content {
-  my ($self, $sha) = @_;
-  my $row = $self->_metadata_store->find_blob($sha);
-  return (undef, 'stored content is missing') if !$row;
-  my ($bytes, $error) = $self->_blob_bytes($row->{storage_key});
-  return (undef, $error // 'stored content is missing') if !defined $bytes;
-  if ( $row->{storage_key} ne $sha
-    || $row->{type} ne 'application/octet-stream'
-    || $row->{size} !~ /\A[1-9][0-9]*\z/smx
-    || length($bytes) != $row->{size}
-    || sha256_hex($bytes) ne $sha) {
-    return (undef, 'stored content integrity check failed');
-  }
-  return Overnet::Mail::RawMessage->new(raw_bytes => $bytes, max_bytes => $row->{size});
+    my ($self, $sha) = @_;
+    my $row = $self->_metadata_store->find_blob($sha);
+    return (undef, 'stored content is missing') if !$row;
+    my ($bytes, $error) = $self->_blob_bytes($row->{storage_key});
+    return (undef, $error // 'stored content is missing') if !defined $bytes;
+    if (   $row->{storage_key} ne $sha
+        || $row->{type} ne 'application/octet-stream'
+        || $row->{size} !~ /\A[1-9][0-9]*\z/smx
+        || length($bytes) != $row->{size}
+        || sha256_hex($bytes) ne $sha) {
+        return (undef, 'stored content integrity check failed');
+    }
+    return Overnet::Mail::RawMessage->new(raw_bytes => $bytes, max_bytes => $row->{size});
 }
 
 sub _insert_id {
-  my ($self) = @_;
-  return $self->_dbh->sqlite_last_insert_rowid;
+    my ($self) = @_;
+    return $self->_dbh->sqlite_last_insert_rowid;
 }
 
 sub _blob_bytes {
-  my ($self, $key) = @_;
-  my $bytes = $self->_blob_store->get_blob($key);
-  return if !defined $bytes;
-  my $type =
-    $self->_dbh->selectrow_array('SELECT typeof(body) FROM blossom_blob_data WHERE storage_key = ?', undef, $key);
-  return (undef, 'stored content integrity check failed') if $type ne 'blob';
-  return $bytes;
+    my ($self, $key) = @_;
+    my $bytes = $self->_blob_store->get_blob($key);
+    return if !defined $bytes;
+    my $type =
+        $self->_dbh->selectrow_array('SELECT typeof(body) FROM blossom_blob_data WHERE storage_key = ?', undef, $key);
+    return (undef, 'stored content integrity check failed') if $type ne 'blob';
+    return $bytes;
 }
 
 sub _signature {
-  my ($sha, $sender, $recipients) = @_;
-  return sha256_hex(JSON->new->encode([$sha, $sender, $recipients]));
+    my ($sha, $sender, $recipients) = @_;
+    return sha256_hex(JSON->new->encode([$sha, $sender, $recipients]));
 }
 
 sub _receipt {
-  my ($row) = @_;
-  return {message_id => $row->{message_id}, content_sha256 => $row->{content_sha256}};
+    my ($row) = @_;
+    return {message_id => $row->{message_id}, content_sha256 => $row->{content_sha256}};
 }
 
 sub _token {
-  my ($value) = @_;
-  if (!defined $value || ref $value || $value !~ /\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/smx) {
-    croak 'mailbox_id and idempotency_key must be bounded ASCII tokens';
-  }
-  return;
+    my ($value) = @_;
+    if (!defined $value || ref $value || $value !~ /\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/smx) {
+        croak 'mailbox_id and idempotency_key must be bounded ASCII tokens';
+    }
+    return;
 }
 
 sub _transaction {
-  my ($self, $code) = @_;
-  my $dbh = $self->_dbh;
-  croak 'mail store is closed'                     if !$dbh;
-  croak 'mail store transaction is already active' if !$dbh->{AutoCommit};
-  $self->{_uploads} = [];
-  my $result;
-  my $ok = eval {
-    $result = $self->_metadata_store->with_transaction($code);
-    1;
-  };
-  my $error = $EVAL_ERROR;
-  if (!$ok) {
-    my $rolled_back = eval {
-      if (!$dbh->{AutoCommit}) {
-        $dbh->rollback;
-      }
-      1;
+    my ($self, $code) = @_;
+    my $dbh = $self->_dbh;
+    croak 'mail store is closed'                     if !$dbh;
+    croak 'mail store transaction is already active' if !$dbh->{AutoCommit};
+    $self->{_uploads} = [];
+    my $result;
+    my $ok = eval {
+        $result = $self->_metadata_store->with_transaction($code);
+        1;
     };
-    my $cleaned = $self->_cleanup_uploads(0);
-    if (!$rolled_back) {
-      $self->{_dbh} = undef;
-      $dbh->disconnect;
-      croak 'mail store rollback failed; reopen required';
+    my $error = $EVAL_ERROR;
+    if (!$ok) {
+        my $rolled_back = eval {
+            if (!$dbh->{AutoCommit}) {
+                $dbh->rollback;
+            }
+            1;
+        };
+        my $cleaned = $self->_cleanup_uploads(0);
+        if (!$rolled_back) {
+            $self->{_dbh} = undef;
+            $dbh->disconnect;
+            croak 'mail store rollback failed; reopen required';
+        }
+        croak 'mail store upload cleanup failed; retry the original request key' if !$cleaned;
+        croak $error;
     }
-    croak 'mail store upload cleanup failed; retry the original request key' if !$cleaned;
-    croak $error;
-  }
-  croak 'mail store upload cleanup failed; acceptance committed, retry the original request key'
-    if !$self->_cleanup_uploads(1);
-  return $result;
+    croak 'mail store upload cleanup failed; acceptance committed, retry the original request key'
+        if !$self->_cleanup_uploads(1);
+    return $result;
 }
 
 sub _cleanup_uploads {
-  my ($self, $committed) = @_;
-  my $ok      = 1;
-  my $uploads = delete $self->{_uploads};
-  for my $upload (@{$uploads}) {
-    my $cleaned = eval { $committed ? $upload->commit : $upload->abort; 1 };
-    if (!$cleaned) {
-      $ok = 0;
+    my ($self, $committed) = @_;
+    my $ok      = 1;
+    my $uploads = delete $self->{_uploads};
+    for my $upload (@{$uploads}) {
+        my $cleaned = eval { $committed ? $upload->commit : $upload->abort; 1 };
+        if (!$cleaned) {
+            $ok = 0;
+        }
     }
-  }
-  return $ok;
+    return $ok;
 }
 
 sub disconnect {
-  my ($self) = @_;
-  if ($self->_dbh) {
-    $self->_dbh->disconnect;
-    $self->{_dbh} = undef;
-  }
-  return;
+    my ($self) = @_;
+    if ($self->_dbh) {
+        $self->_dbh->disconnect;
+        $self->{_dbh} = undef;
+    }
+    return;
 }
 
 1;

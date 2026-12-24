@@ -13,7 +13,7 @@ my $cwd = getcwd();
 my $dir = tempdir(CLEANUP => 1);
 make_path("$dir/lib/Overnet");
 for my $file (qw(Makefile.PL lib/Overnet/Mail.pm)) {
-  copy($file, "$dir/$file") or die "copy $file: $!";
+    copy($file, "$dir/$file") or die "copy $file: $!";
 }
 chdir $dir or die "chdir $dir: $!";
 is system($^X, 'Makefile.PL'), 0, 'MakeMaker configures from distribution metadata';
@@ -28,14 +28,14 @@ is $resources->{bugtracker}{web}, 'https://github.com/overnet-project/email-serv
 my $prereqs = $meta->effective_prereqs;
 is $prereqs->requirements_for('runtime', 'requires')->requirements_for_module('strictures'), '2', 'strictures declared';
 is $prereqs->requirements_for('test', 'requires')->requirements_for_module('Test2::V0'), '0',
-  'Test2::V0 explicitly declared';
+    'Test2::V0 explicitly declared';
 is $prereqs->requirements_for('runtime', 'requires')->requirements_for_module('perl'), '5.040', 'Perl 5.40 minimum';
 
 for my $module (
-  qw(DBI DBD::SQLite DBD::Pg JSON Net::SMTP Net::Blossom::Server::Backend::SQLite Net::Blossom::Server::Backend::Postgres)
+    qw(DBI DBD::SQLite DBD::Pg JSON Net::SMTP Net::Blossom::Server::Backend::SQLite Net::Blossom::Server::Backend::Postgres)
 ) {
-  ok defined $prereqs->requirements_for('runtime', 'requires')->requirements_for_module($module),
-    "$module runtime dependency declared";
+    ok defined $prereqs->requirements_for('runtime', 'requires')->requirements_for_module($module),
+        "$module runtime dependency declared";
 }
 chdir $cwd or die "chdir $cwd: $!";
 
