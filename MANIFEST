@@ -6,6 +6,7 @@
 .gitignore
 .perlcriticrc
 .perltidyrc
+COPYRIGHT
 LICENSE
 MANIFEST
 MANIFEST.SKIP
